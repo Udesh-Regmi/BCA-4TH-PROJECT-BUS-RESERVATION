@@ -38,51 +38,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $passengerName = sanitize($input['passenger_name'] ?? '');
         $passengerPhone = sanitize($input['passenger_phone'] ?? '');
         $paymentMethod = sanitize($input['payment_method'] ?? 'cash');
-        $status = sanitize($input['status'] ?? 'pending');
         $transactionId = sanitize($input['transaction_id'] ?? null);
 
-        $seatNumbersArray = array_map('intval', explode(',', $seatNumbers));
+        $seatNumbersArray = array_filter(array_map('intval', explode(',', (string) $seatNumbers)), function ($n) { return $n > 0; });
+        $seatNumbersArray = array_values(array_unique($seatNumbersArray));
+        sort($seatNumbersArray);
+
+        $respond = function ($success, $message, $redirectUrl = null) use ($contentType, $busId) {
+            if (stripos($contentType, 'application/json') !== false) {
+                header('Content-Type: application/json');
+                echo json_encode(['success' => $success, 'message' => $message]);
+                exit();
+            }
+            setAlert($message, $success ? 'success' : 'danger');
+            redirect($redirectUrl ?: (BASE_URL . '/pages/user/makereservation.php?bus_id=' . $busId));
+            exit();
+        };
 
         if (empty($seatNumbersArray)) {
-            if (stripos($contentType, 'application/json') !== false) {
-                header('Content-Type: application/json');
-                echo json_encode(['success' => false, 'message' => 'No seats selected']);
-                exit();
-            } else {
-                setAlert('No seats selected', 'danger');
-                redirect(BASE_URL . '/pages/user/makereservation.php?bus_id=' . $busId);
-                exit();
-            }
+            $respond(false, 'No seats selected');
         }
-
-        if (!$reservation->areSeatsAvailable($busId, $seatNumbersArray, $bookingDate)) {
-            if (stripos($contentType, 'application/json') !== false) {
-                header('Content-Type: application/json');
-                echo json_encode(['success' => false, 'message' => 'One or more seats already reserved']);
-                exit();
-            } else {
-                setAlert('One or more seats already reserved', 'danger');
-                redirect(BASE_URL . '/pages/user/makereservation.php?bus_id=' . $busId);
-                exit();
-            }
+        if ($busId <= 0 || empty($bookingDate) || empty($passengerName) || empty($passengerPhone)) {
+            $respond(false, 'Missing required reservation details');
         }
 
         $busData = $bus->getById($busId);
-
         if (!$busData) {
-            if (stripos($contentType, 'application/json') !== false) {
-                header('Content-Type: application/json');
-                echo json_encode(['success' => false, 'message' => 'Bus not found']);
-                exit();
-            } else {
-                setAlert('Bus not found', 'danger');
-                redirect(BASE_URL . '/pages/public/viewbus.php');
-                exit();
-            }
+            $respond(false, 'Bus not found', BASE_URL . '/pages/public/viewbus.php');
         }
 
         try {
-            $created = $reservation->createMultiple(
+            // Atomic reservation: locks seats, rechecks availability, inserts, commits.
+            $created = $reservation->createMultipleAtomic(
                 $busId,
                 $_SESSION['user_id'],
                 $seatNumbersArray,
@@ -95,40 +82,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             );
 
             if ($created) {
-                $bus->updateSeats($busId, count($seatNumbersArray));
+                // Seat count is decremented atomically inside createMultipleAtomic().
+                $respond(true, 'Reservations successful!', BASE_URL . '/pages/user/reservations.php');
+            }
 
-                if (stripos($contentType, 'application/json') !== false) {
-                    header('Content-Type: application/json');
-                    echo json_encode(['success' => true, 'message' => 'Reservations successful']);
-                    exit();
-                } else {
-                    setAlert('Reservations successful!', 'success');
-                    redirect(BASE_URL . '/pages/user/reservations.php');
-                    exit();
-                }
-            } else {
-                $errorMsg = 'Reservations failed - Check database';
-                if (stripos($contentType, 'application/json') !== false) {
-                    header('Content-Type: application/json');
-                    echo json_encode(['success' => false, 'message' => $errorMsg]);
-                    exit();
-                } else {
-                    setAlert($errorMsg, 'danger');
-                    redirect(BASE_URL . '/pages/user/makereservation.php?bus_id=' . $busId);
-                    exit();
-                }
-            }
-        } catch (Exception $e) {
-            $errorMsg = 'Error: ' . $e->getMessage();
-            if (stripos($contentType, 'application/json') !== false) {
-                header('Content-Type: application/json');
-                echo json_encode(['success' => false, 'message' => $errorMsg]);
-                exit();
-            } else {
-                setAlert($errorMsg, 'danger');
-                redirect(BASE_URL . '/pages/user/makereservation.php?bus_id=' . $busId);
-                exit();
-            }
+            $respond(false, 'Reservations failed - please try again');
+        } catch (Throwable $e) {
+            // Return safe, user-friendly message (no internal details leaked).
+            $message = $e instanceof RuntimeException ? $e->getMessage() : 'Reservation failed. Please try again.';
+            $respond(false, $message);
         }
     }
 
@@ -139,74 +101,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $passengerName = sanitize($input['passenger_name'] ?? '');
         $passengerPhone = sanitize($input['passenger_phone'] ?? '');
         $paymentMethod = sanitize($input['payment_method'] ?? 'cash');
-        $status = sanitize($input['status'] ?? 'pending');
         $transactionId = sanitize($input['transaction_id'] ?? null);
 
-        $reservedSeats = $reservation->getReservedSeats($busId, $bookingDate);
-
-        if (in_array($seatNumber, $reservedSeats)) {
+        $respond = function ($success, $message, $redirectUrl = null) use ($contentType, $busId) {
             if (stripos($contentType, 'application/json') !== false) {
                 header('Content-Type: application/json');
-                echo json_encode(['success' => false, 'message' => 'Seat already reserved']);
-                exit();
-            } else {
-                setAlert('Seat already reserved', 'danger');
-                redirect(BASE_URL . '/pages/user/makereservation.php?bus_id=' . $busId);
+                echo json_encode(['success' => $success, 'message' => $message]);
                 exit();
             }
+            setAlert($message, $success ? 'success' : 'danger');
+            redirect($redirectUrl ?: (BASE_URL . '/pages/user/makereservation.php?bus_id=' . $busId));
+            exit();
+        };
+
+        if ($busId <= 0 || $seatNumber <= 0 || empty($bookingDate) || empty($passengerName) || empty($passengerPhone)) {
+            $respond(false, 'Missing required reservation details');
         }
 
         $busData = $bus->getById($busId);
-
         if (!$busData) {
-            if (stripos($contentType, 'application/json') !== false) {
-                header('Content-Type: application/json');
-                echo json_encode(['success' => false, 'message' => 'Bus not found']);
-                exit();
-            } else {
-                setAlert('Bus not found', 'danger');
-                redirect(BASE_URL . '/pages/public/viewbus.php');
-                exit();
-            }
+            $respond(false, 'Bus not found', BASE_URL . '/pages/public/viewbus.php');
         }
 
-        $data = [
-            'user_id'        => $_SESSION['user_id'],
-            'bus_id'         => $busId,
-            'seat_number'    => $seatNumber,
-            'booking_date'   => $bookingDate,
-            'passenger_name' => $passengerName,
-            'passenger_phone'=> $passengerPhone,
-            'total_amount'   => $busData['price'],
-            'status'         => $status,
-            'payment_method' => $paymentMethod,
-            'transaction_id' => $transactionId,
-        ];
+        try {
+            $created = $reservation->createSingleAtomic(
+                $busId,
+                $_SESSION['user_id'],
+                $seatNumber,
+                $bookingDate,
+                $passengerName,
+                $passengerPhone,
+                $busData['price'],
+                $transactionId,
+                $paymentMethod
+            );
 
-        $created = $reservation->createFromArray($data);
-
-        if ($created) {
-            $bus->updateSeats($busId, 1);
-
-            if (stripos($contentType, 'application/json') !== false) {
-                header('Content-Type: application/json');
-                echo json_encode(['success' => true, 'message' => 'Reservation successful']);
-                exit();
-            } else {
-                setAlert('Reservation successful!', 'success');
-                redirect(BASE_URL . '/pages/user/reservations.php');
-                exit();
+            if ($created) {
+                // Seat count is decremented atomically inside createSingleAtomic().
+                $respond(true, 'Reservation successful!', BASE_URL . '/pages/user/reservations.php');
             }
-        } else {
-            if (stripos($contentType, 'application/json') !== false) {
-                header('Content-Type: application/json');
-                echo json_encode(['success' => false, 'message' => 'Reservation failed']);
-                exit();
-            } else {
-                setAlert('Reservation failed', 'danger');
-                redirect(BASE_URL . '/pages/user/makereservation.php?bus_id=' . $busId);
-                exit();
-            }
+
+            $respond(false, 'Reservation failed');
+        } catch (Throwable $e) {
+            $message = $e instanceof RuntimeException ? $e->getMessage() : 'Reservation failed. Please try again.';
+            $respond(false, $message);
         }
     }
 
@@ -260,12 +198,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($resData['user_id'] != $_SESSION['user_id'] && !isAdmin()) {
             setAlert('Unauthorized action', 'danger');
         } elseif ($reservation->updateStatus($id, 'cancelled')) {
-            $restoreResult = $bus->restoreSeats($resData['bus_id'], 1);
-            if (!$restoreResult) {
-                setAlert('Reservation cancelled but seat restore failed', 'warning');
-            } else {
-                setAlert('Reservation cancelled successfully', 'success');
-            }
+            // Keep seat count consistent (handles deployments with/without DB triggers).
+            $bus->recalculateAvailableSeats($resData['bus_id']);
+            setAlert('Reservation cancelled successfully', 'success');
         } else {
             setAlert('Failed to cancel reservation', 'danger');
         }
@@ -291,7 +226,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($firstRes['user_id'] != $_SESSION['user_id'] && !isAdmin()) {
                 setAlert('Unauthorized action', 'danger');
             } elseif ($reservation->updateStatusByTransactionId($transactionId, 'cancelled')) {
-                $bus->restoreSeats($firstRes['bus_id'], count($reservations));
+                $bus->recalculateAvailableSeats($firstRes['bus_id']);
                 setAlert(count($reservations) . ' reservation(s) cancelled successfully', 'success');
             } else {
                 setAlert('Failed to cancel reservations', 'danger');
@@ -316,14 +251,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$canDelete) {
                 setAlert('Only cancelled reservations can be deleted from user account', 'warning');
             } else {
-                $seatRestored = true;
-
-                // If reservation still occupied a seat, restore it before deleting.
-                if ($resData['status'] !== 'cancelled') {
-                    $seatRestored = $bus->restoreSeats($resData['bus_id'], 1);
-                }
-
-                if ($seatRestored && $reservation->delete($id)) {
+                $busIdForRecalc = $resData['bus_id'];
+                $wasActive = ($resData['status'] !== 'cancelled');
+                if ($reservation->delete($id)) {
+                    if ($wasActive) {
+                        $bus->recalculateAvailableSeats($busIdForRecalc);
+                    }
                     setAlert('Reservation deleted successfully', 'success');
                 } else {
                     setAlert('Failed to delete reservation', 'danger');
@@ -348,7 +281,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if ($reservation->updateStatus($id, $status)) {
             if ($shouldRestoreSeat) {
-                $bus->restoreSeats($resData['bus_id'], 1);
+                $bus->recalculateAvailableSeats($resData['bus_id']);
             }
             setAlert('Status updated successfully!', 'success');
         } else {

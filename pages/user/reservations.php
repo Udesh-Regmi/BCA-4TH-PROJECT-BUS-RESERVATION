@@ -1,5 +1,5 @@
-<!-- PAGES/USER/RESERVATIONS.PHP -->
 <?php
+// PAGES/USER/RESERVATIONS.PHP
 require_once '../../config/database.php';
 require_once '../../config/constants.php';
 require_once '../../includes/session.php';
@@ -107,6 +107,10 @@ include '../../UI/components/Alert.php';
                                             <button type="submit" class="btn-action btn-delete"
                                                 onclick="return confirm('Delete this reservation?')">Delete</button>
                                         </form>
+                                    <?php endif; ?>
+
+                                    <?php if ($res['status'] === 'confirmed'): ?>
+                                        <a class="btn-action btn-edit" href="<?php echo BASE_URL; ?>/pages/user/review.php?reservation_id=<?php echo (int)$res['id']; ?>">Review</a>
                                     <?php endif; ?>
                                     
                                    <a class="btn-print" href="<?php echo BASE_URL; ?>/pages/user/print.php?id=<?php echo $res['id']; ?>">Print</a>

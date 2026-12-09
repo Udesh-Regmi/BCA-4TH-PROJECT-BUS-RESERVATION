@@ -14,8 +14,18 @@ class Bus {
     public $available_seats;
     public $price;
     public $status;
-
     public $image_string;
+    public $description;
+    public $bus_model;
+    public $bus_made_year;
+    public $company_name;
+    public $driver_name;
+    public $driver_contact;
+    public $conductor_name;
+    public $conductor_contact;
+    public $route_stops;
+    public $break_stops;
+    public $journey_attractions;
     public $created_at;
     public $updated_at;
 
@@ -35,9 +45,13 @@ public function getLastError() {
 public function create($data) {
     $query = "INSERT INTO " . $this->table . " 
               (bus_number, bus_name, route_from, route_to, departure_time, arrival_time, 
-               total_seats, available_seats, price, status, image_string) 
+               total_seats, available_seats, price, status, image_string,
+               description, bus_model, bus_made_year, company_name, driver_name, driver_contact,
+               conductor_name, conductor_contact, route_stops, break_stops, journey_attractions) 
               VALUES (:bus_number, :bus_name, :route_from, :route_to, :departure_time, 
-                      :arrival_time, :total_seats, :available_seats, :price, :status, :image_string)";
+                      :arrival_time, :total_seats, :available_seats, :price, :status, :image_string,
+                      :description, :bus_model, :bus_made_year, :company_name, :driver_name, :driver_contact,
+                      :conductor_name, :conductor_contact, :route_stops, :break_stops, :journey_attractions)";
     
     try {
         $stmt = $this->conn->prepare($query);
@@ -53,6 +67,17 @@ public function create($data) {
         $stmt->bindParam(":price", $data['price']);
         $stmt->bindParam(":status", $data['status']);
         $stmt->bindParam(':image_string', $data['image_string']);
+        $stmt->bindValue(':description', $data['description'] ?? null);
+        $stmt->bindValue(':bus_model', $data['bus_model'] ?? null);
+        $stmt->bindValue(':bus_made_year', $data['bus_made_year'] !== '' ? $data['bus_made_year'] : null, PDO::PARAM_INT);
+        $stmt->bindValue(':company_name', $data['company_name'] ?? null);
+        $stmt->bindValue(':driver_name', $data['driver_name'] ?? null);
+        $stmt->bindValue(':driver_contact', $data['driver_contact'] ?? null);
+        $stmt->bindValue(':conductor_name', $data['conductor_name'] ?? null);
+        $stmt->bindValue(':conductor_contact', $data['conductor_contact'] ?? null);
+        $stmt->bindValue(':route_stops', $data['route_stops'] ?? null);
+        $stmt->bindValue(':break_stops', $data['break_stops'] ?? null);
+        $stmt->bindValue(':journey_attractions', $data['journey_attractions'] ?? null);
         
         if ($stmt->execute()) {
             return $this->conn->lastInsertId();
@@ -153,6 +178,17 @@ public function create($data) {
                       price = :price, 
                       status = :status,
                       image_string = :image_string,
+                      description = :description,
+                      bus_model = :bus_model,
+                      bus_made_year = :bus_made_year,
+                      company_name = :company_name,
+                      driver_name = :driver_name,
+                      driver_contact = :driver_contact,
+                      conductor_name = :conductor_name,
+                      conductor_contact = :conductor_contact,
+                      route_stops = :route_stops,
+                      break_stops = :break_stops,
+                      journey_attractions = :journey_attractions,
                       updated_at = CURRENT_TIMESTAMP 
                   WHERE id = :id";
         
@@ -168,7 +204,18 @@ public function create($data) {
         $stmt->bindParam(":available_seats", $data['available_seats']);
         $stmt->bindParam(":price", $data['price']);
         $stmt->bindParam(":status", $data['status']);
-        $stmt->bindParam('image_string', $data['image_string']);
+        $stmt->bindValue(":image_string", $data['image_string'] ?? null);
+        $stmt->bindValue(":description", $data['description'] ?? null);
+        $stmt->bindValue(":bus_model", $data['bus_model'] ?? null);
+        $stmt->bindValue(":bus_made_year", ($data['bus_made_year'] !== '' && $data['bus_made_year'] !== null) ? (int)$data['bus_made_year'] : null, PDO::PARAM_INT);
+        $stmt->bindValue(":company_name", $data['company_name'] ?? null);
+        $stmt->bindValue(":driver_name", $data['driver_name'] ?? null);
+        $stmt->bindValue(":driver_contact", $data['driver_contact'] ?? null);
+        $stmt->bindValue(":conductor_name", $data['conductor_name'] ?? null);
+        $stmt->bindValue(":conductor_contact", $data['conductor_contact'] ?? null);
+        $stmt->bindValue(":route_stops", $data['route_stops'] ?? null);
+        $stmt->bindValue(":break_stops", $data['break_stops'] ?? null);
+        $stmt->bindValue(":journey_attractions", $data['journey_attractions'] ?? null);
         $stmt->bindParam(":id", $id);
         
         try {
@@ -197,11 +244,11 @@ public function create($data) {
     }
 
     /**
-     * Update available seats
+     * Update available seats (decrement). Kept for backward compatibility.
      */
     public function updateSeats($busId, $seats) {
         $query = "UPDATE " . $this->table . " 
-                  SET available_seats = available_seats - :seats 
+                  SET available_seats = GREATEST(0, available_seats - :seats) 
                   WHERE id = :id";
         
         $stmt = $this->conn->prepare($query);
@@ -217,11 +264,11 @@ public function create($data) {
     }
 
     /**
-     * Restore available seats (when booking is cancelled)
+     * Restore available seats (when booking is cancelled). Kept for backward compatibility.
      */
     public function restoreSeats($busId, $seats) {
         $query = "UPDATE " . $this->table . " 
-                  SET available_seats = available_seats + :seats 
+                  SET available_seats = LEAST(total_seats, available_seats + :seats) 
                   WHERE id = :id";
         
         $stmt = $this->conn->prepare($query);
@@ -232,6 +279,30 @@ public function create($data) {
             return $stmt->execute();
         } catch (PDOException $e) {
             error_log("Seat restore error: " . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Recalculate available seats from actual confirmed reservations.
+     * Use this to avoid drift/double-count when triggers and app code both run.
+     */
+    public function recalculateAvailableSeats($busId) {
+        $query = "UPDATE " . $this->table . " b
+                  SET available_seats = GREATEST(
+                      0,
+                      b.total_seats - (
+                          SELECT COUNT(*) FROM reservations r
+                          WHERE r.bus_id = b.id AND r.status = 'confirmed'
+                      )
+                  )
+                  WHERE b.id = :id";
+        $stmt = $this->conn->prepare($query);
+        $stmt->bindParam(":id", $busId);
+        try {
+            return $stmt->execute();
+        } catch (PDOException $e) {
+            error_log("Seat recalc error: " . $e->getMessage());
             return false;
         }
     }

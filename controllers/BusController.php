@@ -40,7 +40,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'available_seats' => (int) $_POST['total_seats'],
             'price' => (float) $_POST['price'],
             'status' => sanitize($_POST['status']),
-            'image_string' => sanitize($_POST['image_string'] ?? '')
+            'image_string' => sanitize($_POST['image_string'] ?? ''),
+            'description' => sanitize($_POST['description'] ?? ''),
+            'bus_model' => sanitize($_POST['bus_model'] ?? ''),
+            'bus_made_year' => $_POST['bus_made_year'] !== '' ? (int) $_POST['bus_made_year'] : null,
+            'company_name' => sanitize($_POST['company_name'] ?? ''),
+            'driver_name' => sanitize($_POST['driver_name'] ?? ''),
+            'driver_contact' => sanitize($_POST['driver_contact'] ?? ''),
+            'conductor_name' => sanitize($_POST['conductor_name'] ?? ''),
+            'conductor_contact' => sanitize($_POST['conductor_contact'] ?? ''),
+            'route_stops' => sanitize($_POST['route_stops'] ?? ''),
+            'break_stops' => sanitize($_POST['break_stops'] ?? ''),
+            'journey_attractions' => sanitize($_POST['journey_attractions'] ?? ''),
         ];
 
         if ($bus->create($data)) {
@@ -73,7 +84,18 @@ if ($action === 'update') {
             'available_seats' => (int) $_POST['available_seats'],
             'price' => (float) $_POST['price'],
             'status' => sanitize($_POST['status']),
-            'image_string' => sanitize($_POST['image_string'] ?? '')
+            'image_string' => sanitize($_POST['image_string'] ?? ''),
+            'description' => sanitize($_POST['description'] ?? ''),
+            'bus_model' => sanitize($_POST['bus_model'] ?? ''),
+            'bus_made_year' => $_POST['bus_made_year'] !== '' ? (int) $_POST['bus_made_year'] : null,
+            'company_name' => sanitize($_POST['company_name'] ?? ''),
+            'driver_name' => sanitize($_POST['driver_name'] ?? ''),
+            'driver_contact' => sanitize($_POST['driver_contact'] ?? ''),
+            'conductor_name' => sanitize($_POST['conductor_name'] ?? ''),
+            'conductor_contact' => sanitize($_POST['conductor_contact'] ?? ''),
+            'route_stops' => sanitize($_POST['route_stops'] ?? ''),
+            'break_stops' => sanitize($_POST['break_stops'] ?? ''),
+            'journey_attractions' => sanitize($_POST['journey_attractions'] ?? ''),
         ];
     
     if ($bus->update($id, $data)) {

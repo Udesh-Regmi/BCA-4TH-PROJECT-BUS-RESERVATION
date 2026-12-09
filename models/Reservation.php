@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/../algorithm/SeatReservationLock.php';
+
 class Reservation {
     private $conn;
     private $table = "reservations";
@@ -412,28 +414,12 @@ class Reservation {
         $reservedSeats = $this->getReservedSeats($busId, $date);
         
         foreach ($seatNumbers as $seat) {
-            if (in_array($seat, $reservedSeats)) {
+            if (in_array((int)$seat, array_map('intval', $reservedSeats), true)) {
                 return false;
             }
         }
         
         return true;
-    }
-     public function restoreSeats($busId, $seats) {
-        $query = "UPDATE " . $this->table . " 
-                  SET available_seats = available_seats + :seats 
-                  WHERE id = :id";
-        
-        $stmt = $this->conn->prepare($query);
-        $stmt->bindParam(":seats", $seats);
-        $stmt->bindParam(":id", $busId);
-        
-        try {
-            return $stmt->execute();
-        } catch (PDOException $e) {
-            error_log("Seat restore error: " . $e->getMessage());
-            return false;
-        }
     }
 
     public function getByStatus($status) {
@@ -516,6 +502,140 @@ class Reservation {
         $stmt->execute();
         
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /**
+     * Atomically create multiple reservations for the same bus/date.
+     * Uses SeatReservationLock (named locks) + DB transaction + row lock on bus.
+     *
+     * @return int[]|false inserted reservation IDs
+     */
+    public function createMultipleAtomic($busId, $userId, $seatNumbers, $bookingDate, $passengerName, $passengerPhone, $pricePerSeat, $transactionId = null, $paymentMethod = 'cash') {
+        $lock = new SeatReservationLock($this->conn);
+        $seats = $this->normalizeSeatNumbers($seatNumbers);
+
+        try {
+            $lock->acquireSeats((int) $busId, $bookingDate, $seats);
+            $this->conn->beginTransaction();
+
+            // Lock the bus row to serialize seat-count updates for this bus.
+            $busStmt = $this->conn->prepare("SELECT id, available_seats, status FROM buses WHERE id = :id FOR UPDATE");
+            $busStmt->bindValue(':id', (int) $busId, PDO::PARAM_INT);
+            $busStmt->execute();
+            $busRow = $busStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$busRow) {
+                throw new RuntimeException('Bus not found.');
+            }
+            if (($busRow['status'] ?? '') !== 'active') {
+                throw new RuntimeException('Bus is not active.');
+            }
+            if ((int) $busRow['available_seats'] < count($seats)) {
+                throw new RuntimeException('Not enough available seats on this bus.');
+            }
+
+            // Re-check availability inside the transaction under lock.
+            if (!$this->areSeatsAvailable($busId, $seats, $bookingDate)) {
+                throw new RuntimeException('One or more seats already reserved.');
+            }
+
+            $createdIds = [];
+            $query = "INSERT INTO " . $this->table . " 
+                      (user_id, bus_id, seat_number, booking_date, passenger_name, 
+                       passenger_phone, total_amount, status, payment_method, transaction_id) 
+                      VALUES (:user_id, :bus_id, :seat_number, :booking_date, :passenger_name, 
+                              :passenger_phone, :total_amount, :status, :payment_method, :transaction_id)";
+            $stmt = $this->conn->prepare($query);
+            $status = 'confirmed';
+
+            foreach ($seats as $seatNumber) {
+                $stmt->bindValue(":user_id", (int) $userId, PDO::PARAM_INT);
+                $stmt->bindValue(":bus_id", (int) $busId, PDO::PARAM_INT);
+                $stmt->bindValue(":seat_number", (int) $seatNumber, PDO::PARAM_INT);
+                $stmt->bindValue(":booking_date", $bookingDate);
+                $stmt->bindValue(":passenger_name", $passengerName);
+                $stmt->bindValue(":passenger_phone", $passengerPhone);
+                $stmt->bindValue(":total_amount", $pricePerSeat);
+                $stmt->bindValue(":status", $status);
+                $stmt->bindValue(":payment_method", $paymentMethod);
+                $stmt->bindValue(":transaction_id", $transactionId);
+
+                if (!$stmt->execute()) {
+                    $err = $stmt->errorInfo();
+                    // Unique constraint violation => seat taken (race safety net).
+                    if (($err[1] ?? null) == 1062) {
+                        throw new RuntimeException('Seat ' . (int) $seatNumber . ' was just booked by someone else.');
+                    }
+                    throw new RuntimeException('Failed to reserve seat ' . (int) $seatNumber . '.');
+                }
+                $createdIds[] = (int) $this->conn->lastInsertId();
+            }
+
+            $this->conn->commit();
+            $lock->releaseAll();
+
+            // Recalculate from source-of-truth reservations to stay correct
+            // whether or not DB triggers are present (avoids double-decrement).
+            $this->recalculateBusAvailableSeats((int) $busId);
+            return $createdIds;
+        } catch (Throwable $e) {
+            if ($this->conn->inTransaction()) {
+                $this->conn->rollBack();
+            }
+            $lock->releaseAll();
+            error_log("Reservation::createMultipleAtomic failed: " . $e->getMessage());
+            throw $e;
+        }
+    }
+
+    /**
+     * Atomically create a single reservation.
+     * @return int|false inserted reservation ID
+     */
+    public function createSingleAtomic($busId, $userId, $seatNumber, $bookingDate, $passengerName, $passengerPhone, $totalAmount, $transactionId = null, $paymentMethod = 'cash') {
+        $ids = $this->createMultipleAtomic(
+            $busId,
+            $userId,
+            [(int) $seatNumber],
+            $bookingDate,
+            $passengerName,
+            $passengerPhone,
+            $totalAmount,
+            $transactionId,
+            $paymentMethod
+        );
+        if (is_array($ids) && !empty($ids)) {
+            return (int) $ids[0];
+        }
+        return false;
+    }
+
+    private function normalizeSeatNumbers($seatNumbers) {
+        $seats = is_array($seatNumbers) ? $seatNumbers : explode(',', (string) $seatNumbers);
+        $clean = [];
+        foreach ($seats as $seat) {
+            $n = (int) trim((string) $seat);
+            if ($n > 0) {
+                $clean[$n] = $n;
+            }
+        }
+        $out = array_values($clean);
+        sort($out, SORT_NUMERIC);
+        return $out;
+    }
+
+    private function recalculateBusAvailableSeats(int $busId): void {
+        $sql = "UPDATE buses b
+                SET available_seats = GREATEST(
+                    0,
+                    b.total_seats - (
+                        SELECT COUNT(*) FROM reservations r
+                        WHERE r.bus_id = b.id AND r.status = 'confirmed'
+                    )
+                )
+                WHERE b.id = :id";
+        $stmt = $this->conn->prepare($sql);
+        $stmt->bindValue(':id', $busId, PDO::PARAM_INT);
+        $stmt->execute();
     }
 }
 ?>

@@ -1,0 +1,39 @@
+services:
+  app:
+    image: bus-reservation-app:local
+    build: .
+    container_name: bus-reservation-app
+    ports:
+      - "8000:80"
+    env_file:
+      - .env
+    environment:
+      # Force container-to-container DB connection (ignore local XAMPP values from .env)
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_SOCKET: ""
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: mysql:8.4
+    container_name: bus-reservation-db
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-bus_reservation}
+      MYSQL_ROOT_PASSWORD: ${DB_PASS:-change_me_root_password}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    restart: unless-stopped
+
+volumes:
+  db_data:

@@ -1,5 +1,5 @@
-<!-- PAGES/ADMIN/USERS/MANAGE.PHP -->
 <?php
+// PAGES/ADMIN/USERS/MANAGE.PHP
 require_once '../../../config/database.php';
 require_once '../../../config/constants.php';
 require_once '../../../includes/session.php';

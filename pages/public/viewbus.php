@@ -15,10 +15,8 @@ $to = $_GET['to'] ?? '';
 
 if ($from && $to) {
     $buses = $bus->search($from, $to);
-    setAlert('Search results for buses from ' . htmlspecialchars($from) . ' to ' . htmlspecialchars($to), 'success');
 } else {
     $buses = $bus->getAll('active');
-    setAlert('Showing all available buses', 'info');
 }
 
 $pageTitle = "View Buses - " . SITE_NAME;
@@ -33,22 +31,20 @@ include '../../UI/components/Alert.php';
 
         <div class="search-box">
             <form method="GET" class="search-form">
-                <input type="text" name="from" placeholder="From (e.g., Kathmandu)"
-                    value="<?php echo htmlspecialchars($from); ?>">
-                <input type="text" name="to" placeholder="To (e.g., Dhading)"
-                    value="<?php echo htmlspecialchars($to); ?>">
+                <input type="text" name="from" placeholder="From (e.g., Kathmandu)" value="<?php echo htmlspecialchars($from); ?>">
+                <input type="text" name="to" placeholder="To (e.g., Pokhara)" value="<?php echo htmlspecialchars($to); ?>">
                 <button type="submit" class="btn-primary"><i class="fas fa-search"></i> Search</button>
             </form>
         </div>
 
         <div class="bus-grid">
             <?php if (empty($buses)): ?>
-                <p class="no-data">No buses available for this route</p>
+                <p class="no-data">No buses available for this route.</p>
             <?php else: ?>
                 <?php foreach ($buses as $busItem): ?>
                     <div class="bus-card">
                         <div class="bus-image">
-                            <img src="<?php echo htmlspecialchars($busItem['image_string']); ?>" alt="Bus Image">
+                            <img src="<?php echo htmlspecialchars(!empty($busItem['image_string']) ? $busItem['image_string'] : BASE_URL . '/UI/gramhin-banner.jpeg'); ?>" alt="<?php echo htmlspecialchars($busItem['bus_name']); ?>">
                         </div>
                         <div class="bus-header">
                             <h3><?php echo htmlspecialchars($busItem['bus_name']); ?></h3>
@@ -59,43 +55,23 @@ include '../../UI/components/Alert.php';
                                 <i class="fas fa-map-marker-alt"></i>
                                 <span><?php echo htmlspecialchars($busItem['route_from']); ?></span>
                             </div>
-                            <div class="route-arrow">→</div>
+                            <div class="route-arrow"><i class="fas fa-arrow-right"></i></div>
                             <div class="route-point">
                                 <i class="fas fa-map-marker-alt"></i>
                                 <span><?php echo htmlspecialchars($busItem['route_to']); ?></span>
                             </div>
                         </div>
-                        <div class="detail-box">
-                            <div class="bus-details">
-                                <div class="detail-item">
-                                    <i class="fas fa-clock"></i>
-                                    <span><?php echo formatTime($busItem['departure_time']); ?></span>
-                                </div>
-                                <div class="route-arrow">→</div>
-                                <div class="detail-item">
-                                    <i class="fas fa-clock"></i>
-                                    <span><?php echo formatTime($busItem['arrival_time']); ?></span>
-                                </div>
-                            </div>
-
-                            <div class="bus-details">
-                                <div class="detail-item">
-                                    <i class="fas fa-chair"></i>
-                                    <span><?php echo $busItem['total_seats']; ?> seats</span>
-                                </div>
-                                <div class="detail-item price">
-                                    Rs.
-                                    <span><?php echo number_format($busItem['price'], 2); ?></span>
-                                </div>
-                            </div>
+                        <div class="bus-details">
+                            <div class="detail-item price">Fare: Rs. <?php echo number_format((float)$busItem['price'], 2); ?></div>
                         </div>
-                        <?php if (isLoggedIn()): ?>
-                            <a href="<?php echo BASE_URL; ?>/pages/user/makereservation.php?bus_id=<?php echo $busItem['id']; ?>"
-                                class="btn-book">Book Now</a>
-                        <?php elseif (!isLoggedIn()): ?>
-                            <a href="<?php echo BASE_URL; ?>/pages/public/login.php" class="btn-book">Login to Book</a>
-                        <?php endif; ?>
-
+                        <div class="bus-card-actions">
+                            <a href="<?php echo BASE_URL; ?>/pages/public/bus_details.php?id=<?php echo (int)$busItem['id']; ?>" class="btn-secondary">View Details</a>
+                            <?php if (isLoggedIn()): ?>
+                                <a href="<?php echo BASE_URL; ?>/pages/user/makereservation.php?bus_id=<?php echo (int)$busItem['id']; ?>" class="btn-book">Reserve Seat</a>
+                            <?php else: ?>
+                                <a href="<?php echo BASE_URL; ?>/pages/public/login.php" class="btn-book">Login to Reserve</a>
+                            <?php endif; ?>
+                        </div>
                     </div>
                 <?php endforeach; ?>
             <?php endif; ?>

@@ -16,10 +16,10 @@ $action = $input['action'] ?? '';
 if ($action === 'generate_signature') {
     $totalAmount = $input['total_amount'] ?? 0;
     $transactionUuid = $input['transaction_uuid'] ?? '';
-    $productCode = 'EPAYTEST';
-    
-    // eSewa secret key (get from environment or config in production)
-    $secretKey = '8gBm/:&EnhH.1/q';
+    $productCode = getenv('ESEWA_PRODUCT_CODE') ?: 'EPAYTEST';
+
+    // eSewa secret key (from environment in production)
+    $secretKey = getenv('ESEWA_SECRET_KEY') ?: '8gBm/:&EnhH.1/q';
     
     // Generate signature
     $message = "total_amount={$totalAmount},transaction_uuid={$transactionUuid},product_code={$productCode}";

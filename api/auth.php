@@ -1,5 +1,5 @@
-<!-- API/AUTH.PHP -->
 <?php
+// API/AUTH.PHP
 header('Content-Type: application/json');
 require_once '../config/database.php';
 require_once '../config/constants.php';

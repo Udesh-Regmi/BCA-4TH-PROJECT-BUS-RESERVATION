@@ -86,22 +86,14 @@ logDebug("Transaction code: " . $transactionCode);
 
 // Handle multiple seats
 if (isset($pendingReservation['seat_numbers'])) {
-    $seatNumbers = is_array($pendingReservation['seat_numbers']) 
-        ? $pendingReservation['seat_numbers'] 
-        : array_map('intval', explode(',', $pendingReservation['seat_numbers']));
-    
+    $seatNumbers = is_array($pendingReservation['seat_numbers'])
+        ? $pendingReservation['seat_numbers']
+        : array_map('intval', explode(',', (string) $pendingReservation['seat_numbers']));
+
+    $seatNumbers = array_values(array_unique(array_filter(array_map('intval', $seatNumbers), function ($n) { return $n > 0; })));
+    sort($seatNumbers);
     logDebug("Multiple seats reservation: " . implode(',', $seatNumbers));
-    
-    // Check if all seats are still available
-    if (!$reservation->areSeatsAvailable($pendingReservation['bus_id'], $seatNumbers, $pendingReservation['booking_date'])) {
-        clearPendingReservation();
-        logDebug("ERROR: One or more seats no longer available");
-        setAlert('Sorry, one or more seats were just booked. Your payment will be refunded.', 'warning');
-        redirect(BASE_URL . '/pages/public/viewbus.php');
-        exit();
-    }
-    
-    // Get bus price
+
     $busData = $bus->getById($pendingReservation['bus_id']);
     if (!$busData) {
         logDebug("ERROR: Bus not found");
@@ -109,10 +101,10 @@ if (isset($pendingReservation['seat_numbers'])) {
         redirect(BASE_URL . '/pages/public/viewbus.php');
         exit();
     }
-    
+
     try {
-        $reservationIds = $reservation->createMultiple(
-            $pendingReservation['bus_id'],
+        $reservationIds = $reservation->createMultipleAtomic(
+            (int) $pendingReservation['bus_id'],
             getUserId(),
             $seatNumbers,
             $pendingReservation['booking_date'],
@@ -122,80 +114,71 @@ if (isset($pendingReservation['seat_numbers'])) {
             $transactionCode,
             'esewa'
         );
-        
+
         logDebug("Multiple reservations result: " . print_r($reservationIds, true));
-        
+
         if ($reservationIds && is_array($reservationIds)) {
-            $bus->updateSeats($pendingReservation['bus_id'], count($seatNumbers));
+            // Seat count is decremented atomically inside createMultipleAtomic().
             clearPendingReservation();
             logDebug("Multiple reservations created successfully");
             setAlert('Payment successful! Your ' . count($seatNumbers) . ' seat(s) are confirmed.', 'success');
             redirect(BASE_URL . '/pages/user/reservations.php');
             exit();
-        } else {
-            logDebug("ERROR: Multiple reservation creation failed");
-            setAlert('Payment received but reservation failed. Contact support with transaction: ' . $transactionCode, 'danger');
-            redirect(BASE_URL . '/pages/public/viewbus.php');
-            exit();
         }
-    } catch (Exception $e) {
+
+        logDebug("ERROR: Multiple reservation creation failed");
+        setAlert('Payment received but reservation failed. Contact support with transaction: ' . $transactionCode, 'danger');
+        redirect(BASE_URL . '/pages/public/viewbus.php');
+        exit();
+    } catch (Throwable $e) {
         logDebug("EXCEPTION during multiple reservation creation: " . $e->getMessage());
-        logDebug("Stack trace: " . $e->getTraceAsString());
-        setAlert('An error occurred. Please contact support with transaction: ' . $transactionCode, 'danger');
+        $msg = ($e instanceof RuntimeException) ? $e->getMessage() : 'An error occurred while confirming your reservation.';
+        setAlert('Payment received but reservation could not be confirmed: ' . $msg . ' Contact support with transaction: ' . $transactionCode, 'danger');
         redirect(BASE_URL . '/pages/public/viewbus.php');
         exit();
     }
-    
 } else {
     // Single seat (legacy support)
-    $isAvailable = $reservation->isSeatAvailable(
-        $pendingReservation['bus_id'],
-        $pendingReservation['seat_number'],
-        $pendingReservation['booking_date']
-    );
-    
-    logDebug("Single seat availability check: " . ($isAvailable ? 'Available' : 'Not available'));
-    
-    if (!$isAvailable) {
-        clearPendingReservation();
-        logDebug("ERROR: Seat no longer available");
-        setAlert('Sorry, this seat was just booked. Your payment will be refunded.', 'warning');
+    $busData = $bus->getById($pendingReservation['bus_id']);
+    if (!$busData) {
+        logDebug("ERROR: Bus not found");
+        setAlert('Bus information not found. Contact support with transaction: ' . $transactionCode, 'danger');
         redirect(BASE_URL . '/pages/public/viewbus.php');
         exit();
     }
-    
+
     try {
-        $reservationId = $reservation->create(
-            $pendingReservation['bus_id'],
+        $reservationId = $reservation->createSingleAtomic(
+            (int) $pendingReservation['bus_id'],
             getUserId(),
-            $pendingReservation['seat_number'],
+            (int) $pendingReservation['seat_number'],
             $pendingReservation['booking_date'],
             $pendingReservation['passenger_name'],
             $pendingReservation['passenger_phone'],
-            $pendingReservation['amount'],
+            $busData['price'],
             $transactionCode,
             'esewa'
         );
-        
+
         logDebug("Single reservation result: " . ($reservationId ? "Success - ID: {$reservationId}" : "Failed"));
-        
+
         if ($reservationId) {
-            $bus->updateSeats($pendingReservation['bus_id'], 1);
+            // Seat count is decremented atomically inside createSingleAtomic().
             clearPendingReservation();
             logDebug("Single reservation created successfully");
             setAlert('Payment successful! Your reservation is confirmed. Booking ID: ' . $reservationId, 'success');
             redirect(BASE_URL . '/pages/user/reservations.php');
             exit();
-        } else {
-            logDebug("ERROR: Single reservation creation failed");
-            setAlert('Payment received but reservation failed. Contact support with transaction: ' . $transactionCode, 'danger');
-            redirect(BASE_URL . '/pages/public/viewbus.php');
-            exit();
         }
-    } catch (Exception $e) {
+
+        logDebug("ERROR: Single reservation creation failed");
+        setAlert('Payment received but reservation failed. Contact support with transaction: ' . $transactionCode, 'danger');
+        redirect(BASE_URL . '/pages/public/viewbus.php');
+        exit();
+    } catch (Throwable $e) {
         logDebug("EXCEPTION during single reservation creation: " . $e->getMessage());
-        logDebug("Stack trace: " . $e->getTraceAsString());
-        setAlert('An error occurred. Please contact support with transaction: ' . $transactionCode, 'danger');
+        $msg = ($e instanceof RuntimeException) ? $e->getMessage() : 'An error occurred while confirming your reservation.';
+        setAlert('Payment received but reservation could not be confirmed: ' . $msg . ' Contact support with transaction: ' . $transactionCode, 'danger');
         redirect(BASE_URL . '/pages/public/viewbus.php');
         exit();
     }

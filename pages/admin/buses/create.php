@@ -1,5 +1,5 @@
-<!-- PAGES/ADMIN/BUSES/CREATE.PHP -->
 <?php
+// PAGES/ADMIN/BUSES/CREATE.PHP
 require_once '../../../config/database.php';
 require_once '../../../config/constants.php';
 require_once '../../../includes/session.php';
@@ -77,11 +77,65 @@ include '../../../UI/components/Alert.php';
                         <option value="inactive">Inactive</option>
                     </select>
                 </div>
-                  <div class="form-row">
-                        <div class="form-group">
-                        <label for="image_string">Image String</label>
-                        <input type="text" id="image_string" name="image_string" value="<?php echo $busData['image_string']; ?>">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="image_string">Image URL</label>
+                        <input type="text" id="image_string" name="image_string" placeholder="https://...">
                     </div>
+                    <div class="form-group">
+                        <label for="company_name">Bus Company (e.g., Tata, Toyota)</label>
+                        <input type="text" id="company_name" name="company_name">
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="bus_model">Bus Model</label>
+                        <input type="text" id="bus_model" name="bus_model">
+                    </div>
+                    <div class="form-group">
+                        <label for="bus_made_year">Made Year</label>
+                        <input type="number" id="bus_made_year" name="bus_made_year" min="1980" max="2100">
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="driver_name">Driver Name</label>
+                        <input type="text" id="driver_name" name="driver_name">
+                    </div>
+                    <div class="form-group">
+                        <label for="driver_contact">Driver Contact</label>
+                        <input type="text" id="driver_contact" name="driver_contact">
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="conductor_name">Conductor Name</label>
+                        <input type="text" id="conductor_name" name="conductor_name">
+                    </div>
+                    <div class="form-group">
+                        <label for="conductor_contact">Conductor Contact</label>
+                        <input type="text" id="conductor_contact" name="conductor_contact">
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="description">Bus Description / Catalog Info</label>
+                    <textarea id="description" name="description" rows="3" placeholder="Comfort, facilities, AC, luggage, etc."></textarea>
+                </div>
+                <div class="form-group">
+                    <label for="route_stops">Route Stops (comma separated)</label>
+                    <textarea id="route_stops" name="route_stops" rows="2" placeholder="Kalanki, Mugling, ..."></textarea>
+                </div>
+                <div class="form-group">
+                    <label for="break_stops">Break Stops / Hotels</label>
+                    <textarea id="break_stops" name="break_stops" rows="2" placeholder="Highway hotel at Mugling, tea stop at..."></textarea>
+                </div>
+                <div class="form-group">
+                    <label for="journey_attractions">Journey Attractions / Recommendations</label>
+                    <textarea id="journey_attractions" name="journey_attractions" rows="2" placeholder="Hiking trails, temples, river views, scenic spots..."></textarea>
                 </div>
                 
                 <div class="form-actions">

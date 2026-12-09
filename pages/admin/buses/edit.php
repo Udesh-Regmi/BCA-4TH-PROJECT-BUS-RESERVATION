@@ -1,5 +1,5 @@
-<!-- PAGES/ADMIN/BUSES/EDIT.PHP -->
 <?php
+// PAGES/ADMIN/BUSES/EDIT.PHP
 require_once '../../../config/database.php';
 require_once '../../../config/constants.php';
 require_once '../../../includes/session.php';
@@ -103,10 +103,64 @@ include '../../../UI/components/Alert.php';
                 
                 </div>
                 <div class="form-row">
-                        <div class="form-group">
-                        <label for="image_string">Image String</label>
-                        <input type="text" id="image_string" name="image_string" value="<?php echo $busData['image_string']; ?>">
+                    <div class="form-group">
+                        <label for="image_string">Image URL</label>
+                        <input type="text" id="image_string" name="image_string" value="<?php echo htmlspecialchars($busData['image_string'] ?? ''); ?>">
                     </div>
+                    <div class="form-group">
+                        <label for="company_name">Bus Company (e.g., Tata, Toyota)</label>
+                        <input type="text" id="company_name" name="company_name" value="<?php echo htmlspecialchars($busData['company_name'] ?? ''); ?>">
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="bus_model">Bus Model</label>
+                        <input type="text" id="bus_model" name="bus_model" value="<?php echo htmlspecialchars($busData['bus_model'] ?? ''); ?>">
+                    </div>
+                    <div class="form-group">
+                        <label for="bus_made_year">Made Year</label>
+                        <input type="number" id="bus_made_year" name="bus_made_year" min="1980" max="2100" value="<?php echo htmlspecialchars($busData['bus_made_year'] ?? ''); ?>">
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="driver_name">Driver Name</label>
+                        <input type="text" id="driver_name" name="driver_name" value="<?php echo htmlspecialchars($busData['driver_name'] ?? ''); ?>">
+                    </div>
+                    <div class="form-group">
+                        <label for="driver_contact">Driver Contact</label>
+                        <input type="text" id="driver_contact" name="driver_contact" value="<?php echo htmlspecialchars($busData['driver_contact'] ?? ''); ?>">
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="conductor_name">Conductor Name</label>
+                        <input type="text" id="conductor_name" name="conductor_name" value="<?php echo htmlspecialchars($busData['conductor_name'] ?? ''); ?>">
+                    </div>
+                    <div class="form-group">
+                        <label for="conductor_contact">Conductor Contact</label>
+                        <input type="text" id="conductor_contact" name="conductor_contact" value="<?php echo htmlspecialchars($busData['conductor_contact'] ?? ''); ?>">
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="description">Bus Description / Catalog Info</label>
+                    <textarea id="description" name="description" rows="3"><?php echo htmlspecialchars($busData['description'] ?? ''); ?></textarea>
+                </div>
+                <div class="form-group">
+                    <label for="route_stops">Route Stops (comma separated)</label>
+                    <textarea id="route_stops" name="route_stops" rows="2"><?php echo htmlspecialchars($busData['route_stops'] ?? ''); ?></textarea>
+                </div>
+                <div class="form-group">
+                    <label for="break_stops">Break Stops / Hotels</label>
+                    <textarea id="break_stops" name="break_stops" rows="2"><?php echo htmlspecialchars($busData['break_stops'] ?? ''); ?></textarea>
+                </div>
+                <div class="form-group">
+                    <label for="journey_attractions">Journey Attractions / Recommendations</label>
+                    <textarea id="journey_attractions" name="journey_attractions" rows="2"><?php echo htmlspecialchars($busData['journey_attractions'] ?? ''); ?></textarea>
                 </div>
                 
                 <div class="form-actions">

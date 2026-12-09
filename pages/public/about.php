@@ -1,5 +1,5 @@
-<!-- PAGES/PUBLIC/ABOUT.PHP -->
 <?php
+// PAGES/PUBLIC/ABOUT.PHP
 require_once '../../config/constants.php';
 require_once '../../includes/session.php';
 $pageTitle = "About Us - " . SITE_NAME;

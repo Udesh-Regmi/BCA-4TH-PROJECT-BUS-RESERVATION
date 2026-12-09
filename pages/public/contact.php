@@ -1,5 +1,5 @@
-<!-- PAGES/PUBLIC/CONTACT.PHP -->
 <?php
+// PAGES/PUBLIC/CONTACT.PHP
 require_once '../../config/constants.php';
 require_once '../../includes/session.php';
 $pageTitle = "Contact Us - " . SITE_NAME;

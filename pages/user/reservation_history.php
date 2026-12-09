@@ -1,5 +1,5 @@
-<!-- PAGES/USER/RESERVATION_HISTORY.PHP -->
 <?php
+// PAGES/USER/RESERVATION_HISTORY.PHP
 require_once '../../config/database.php';
 require_once '../../config/constants.php';
 require_once '../../includes/session.php';

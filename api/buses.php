@@ -1,5 +1,5 @@
-<!-- API/BUSES.PHP -->
 <?php
+// API/BUSES.PHP
 header('Content-Type: application/json');
 require_once '../config/database.php';
 require_once '../config/constants.php';

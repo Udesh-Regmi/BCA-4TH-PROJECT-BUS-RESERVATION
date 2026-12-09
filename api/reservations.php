@@ -70,88 +70,76 @@ switch ($method) {
             break;
         }
 
-        $busId = isset($data['bus_id']) ? (int) $data['bus_id'] : null;
-        $bookingDate = isset($data['booking_date']) ? sanitize($data['booking_date']) : null;
+        $busId = isset($data['bus_id']) ? (int) $data['bus_id'] : 0;
+        $bookingDate = isset($data['booking_date']) ? sanitize($data['booking_date']) : '';
+        $passengerName = sanitize($data['passenger_name'] ?? '');
+        $passengerPhone = sanitize($data['passenger_phone'] ?? '');
+        $paymentMethod = sanitize($data['payment_method'] ?? 'cash');
+        $transactionId = isset($data['transaction_id']) ? sanitize($data['transaction_id']) : ('TXN' . time() . rand(1000, 9999));
 
-        if (isset($data['seat_numbers'])) {
-            $seatNumbers = is_array($data['seat_numbers'])
-                ? $data['seat_numbers']
-                : array_map('intval', explode(',', $data['seat_numbers']));
+        $busData = $bus->getById($busId);
+        if (!$busData) {
+            http_response_code(404);
+            $response['message'] = 'Bus not found';
+            break;
+        }
+        if (empty($bookingDate) || empty($passengerName) || empty($passengerPhone)) {
+            http_response_code(400);
+            $response['message'] = 'Missing required reservation details';
+            break;
+        }
 
-            if (!$reservation->areSeatsAvailable($busId, $seatNumbers, $bookingDate)) {
-                http_response_code(409);
-                $response['message'] = 'One or more seats already reserved';
-                break;
-            }
+        try {
+            if (isset($data['seat_numbers'])) {
+                $seatNumbers = is_array($data['seat_numbers'])
+                    ? $data['seat_numbers']
+                    : explode(',', (string) $data['seat_numbers']);
 
-            $busData = $bus->getById($busId);
+                $created = $reservation->createMultipleAtomic(
+                    $busId,
+                    $_SESSION['user_id'],
+                    $seatNumbers,
+                    $bookingDate,
+                    $passengerName,
+                    $passengerPhone,
+                    $busData['price'],
+                    $transactionId,
+                    $paymentMethod
+                );
 
-            if (!$busData) {
-                http_response_code(404);
-                $response['message'] = 'Bus not found';
-                break;
-            }
-
-            $transactionId = $data['transaction_id'] ?? 'TXN' . time() . rand(1000, 9999);
-
-            $created = $reservation->createMultiple(
-                $busId,
-                $_SESSION['user_id'],
-                $seatNumbers,
-                $bookingDate,
-                sanitize($data['passenger_name'] ?? ''),
-                sanitize($data['passenger_phone'] ?? ''),
-                $busData['price'],
-                $transactionId,
-                sanitize($data['payment_method'] ?? 'cash')
-            );
-
-            if ($created) {
-                $bus->updateSeats($busId, count($seatNumbers));
+                // Seat count is decremented atomically inside createMultipleAtomic().
                 $response['success'] = true;
                 $response['message'] = 'Reservations created successfully';
                 $response['data'] = ['reservation_ids' => $created];
             } else {
-                $response['message'] = 'Failed to create reservations';
-            }
-        } else {
-            $seatNumber = isset($data['seat_number']) ? (int) $data['seat_number'] : null;
-            $reservedSeats = $reservation->getReservedSeats($busId, $bookingDate);
+                $seatNumber = isset($data['seat_number']) ? (int) $data['seat_number'] : 0;
+                if ($seatNumber <= 0) {
+                    http_response_code(400);
+                    $response['message'] = 'Invalid seat number';
+                    break;
+                }
 
-            if (in_array($seatNumber, $reservedSeats)) {
-                http_response_code(409);
-                $response['message'] = 'Seat already reserved';
-                break;
-            }
+                $createdId = $reservation->createSingleAtomic(
+                    $busId,
+                    $_SESSION['user_id'],
+                    $seatNumber,
+                    $bookingDate,
+                    $passengerName,
+                    $passengerPhone,
+                    $busData['price'],
+                    $transactionId,
+                    $paymentMethod
+                );
 
-            $busData = $bus->getById($busId);
-
-            if (!$busData) {
-                http_response_code(404);
-                $response['message'] = 'Bus not found';
-                break;
-            }
-
-            $reservationData = [
-                'user_id'        => $_SESSION['user_id'],
-                'bus_id'         => $busId,
-                'seat_number'    => $seatNumber,
-                'booking_date'   => $bookingDate,
-                'passenger_name' => sanitize($data['passenger_name'] ?? ''),
-                'passenger_phone'=> sanitize($data['passenger_phone'] ?? ''),
-                'total_amount'   => $busData['price'],
-                'status'         => 'confirmed',
-                'payment_method' => sanitize($data['payment_method'] ?? 'cash'),
-                'transaction_id' => $data['transaction_id'] ?? null,
-            ];
-
-            if ($reservation->createFromArray($reservationData)) {
-                $bus->updateSeats($busId, 1);
+                // Seat count is decremented atomically inside createSingleAtomic().
                 $response['success'] = true;
                 $response['message'] = 'Reservation created successfully';
-            } else {
-                $response['message'] = 'Failed to create reservation';
+                $response['data'] = ['reservation_id' => $createdId];
             }
+        } catch (Throwable $e) {
+            $isConflict = $e instanceof RuntimeException && (stripos($e->getMessage(), 'already reserved') !== false || stripos($e->getMessage(), 'just booked') !== false || stripos($e->getMessage(), 'lock') !== false);
+            http_response_code($isConflict ? 409 : 400);
+            $response['message'] = $e instanceof RuntimeException ? $e->getMessage() : 'Reservation failed. Please try again.';
         }
         break;
 

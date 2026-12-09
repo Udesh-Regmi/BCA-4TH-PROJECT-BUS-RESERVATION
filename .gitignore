@@ -11,3 +11,5 @@ dist/
 *.tmp
 *.bak
 *.swp
+.env.example
+*.md
