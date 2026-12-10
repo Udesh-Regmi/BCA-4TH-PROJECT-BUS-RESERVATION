@@ -301,12 +301,12 @@ include '../../UI/components/Alert.php';
     <input type="hidden" name="tax_amount" value="0">
     <input type="hidden" name="total_amount" id="esewa_total_amount">
     <input type="hidden" name="transaction_uuid" id="esewa_transaction_uuid">
-    <input type="hidden" name="product_code" value="EPAYTEST">
+    <input type="hidden" name="product_code" id="esewa_product_code" value="EPAYTEST">
     <input type="hidden" name="product_service_charge" value="0">
     <input type="hidden" name="product_delivery_charge" value="0">
     <input type="hidden" name="success_url" value="<?php echo BASE_URL; ?>/pages/payment/esewa-success.php">
     <input type="hidden" name="failure_url" value="<?php echo BASE_URL; ?>/pages/payment/esewa-failure.php">
-    <input type="hidden" name="signed_field_names" value="total_amount,transaction_uuid,product_code">
+    <input type="hidden" name="signed_field_names" id="esewa_signed_field_names" value="total_amount,transaction_uuid,product_code">
     <input type="hidden" name="signature" id="esewa_signature">
 </form>
 
@@ -404,25 +404,16 @@ document.getElementById('booking_date').addEventListener('change', function() {
             return;
         }
 
-        const totalAmount = pricePerSeat * selectedSeats.size;
         const reservationData = {
             bus_id: <?php echo $busId; ?>,
             seat_numbers: seatNumbers,
             passenger_name: passengerName,
             passenger_phone: passengerPhone,
             booking_date: bookingDate,
-            amount: totalAmount,
-            status: 'pending',
             payment_method: paymentMethod,
         };
 
         if (paymentMethod === 'esewa') {
-            const transactionUuid = 'TXN' + Date.now() + Math.random().toString(36).substr(2, 9);
-
-            document.getElementById('esewa_amount').value = totalAmount;
-            document.getElementById('esewa_total_amount').value = totalAmount;
-            document.getElementById('esewa_transaction_uuid').value = transactionUuid;
-
             fetch('<?php echo BASE_URL; ?>/controllers/EsewaController.php', {
                 method: 'POST',
                 headers: {
@@ -430,19 +421,23 @@ document.getElementById('booking_date').addEventListener('change', function() {
                 },
                 body: JSON.stringify({
                     action: 'generate_signature',
-                    total_amount: totalAmount,
-                    status: 'confirmed',
-                    transaction_uuid: transactionUuid,
                     reservation_data: reservationData
                 })
             })
             .then(response => response.json())
             .then(data => {
-                if (data.signature) {
+                if (data.success && data.signature) {
+                    const esewaForm = document.getElementById('esewaForm');
+                    esewaForm.action = data.payment_url;
+                    document.getElementById('esewa_amount').value = data.amount;
+                    document.getElementById('esewa_total_amount').value = data.total_amount;
+                    document.getElementById('esewa_transaction_uuid').value = data.transaction_uuid;
+                    document.getElementById('esewa_product_code').value = data.product_code;
+                    document.getElementById('esewa_signed_field_names').value = data.signed_field_names;
                     document.getElementById('esewa_signature').value = data.signature;
-                    document.getElementById('esewaForm').submit();
+                    esewaForm.submit();
                 } else {
-                    alert('Error generating payment signature. Please try again.');
+                    alert(data.message || 'Error initiating payment. Please try again.');
                 }
             })
             .catch(error => {

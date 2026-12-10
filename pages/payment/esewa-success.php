@@ -2,185 +2,196 @@
 require_once '../../config/database.php';
 require_once '../../config/constants.php';
 require_once '../../includes/session.php';
+require_once '../../includes/functions.php';
 require_once '../../models/Reservation.php';
 require_once '../../models/Bus.php';
 
-$logFile = __DIR__ . '/../../logs/esewa-success.log';
-if (!is_dir(__DIR__ . '/../../logs')) {
-    mkdir(__DIR__ . '/../../logs', 0777, true);
-}
+$logFile = app_log_path('esewa-success.log');
 
 function logDebug($message) {
     global $logFile;
-    file_put_contents($logFile, date('Y-m-d H:i:s') . " - " . $message . "\n", FILE_APPEND);
+    @file_put_contents($logFile, date('Y-m-d H:i:s') . " - " . $message . "\n", FILE_APPEND);
+}
+
+function esewaMoneyToPaisa($value): ?int {
+    if (!is_scalar($value)) {
+        return null;
+    }
+    $value = trim((string) $value);
+    if (!preg_match('/^\d+(\.\d{1,4})?$/', $value)) {
+        return null;
+    }
+    return (int) round(((float) $value) * 100);
+}
+
+function esewaVerifySignature(array $payload, string $secretKey): bool {
+    if (empty($payload['signed_field_names']) || empty($payload['signature'])) {
+        return false;
+    }
+    if (!is_string($payload['signed_field_names']) || !is_string($payload['signature'])) {
+        return false;
+    }
+
+    $fieldNames = array_filter(array_map('trim', explode(',', $payload['signed_field_names'])), function ($field) {
+        return $field !== '';
+    });
+
+    $requiredFields = ['transaction_code', 'status', 'total_amount', 'transaction_uuid', 'product_code'];
+    foreach ($requiredFields as $requiredField) {
+        if (!in_array($requiredField, $fieldNames, true)) {
+            return false;
+        }
+    }
+
+    $parts = [];
+    foreach ($fieldNames as $fieldName) {
+        if (!array_key_exists($fieldName, $payload) || is_array($payload[$fieldName]) || is_object($payload[$fieldName])) {
+            return false;
+        }
+        $parts[] = $fieldName . '=' . $payload[$fieldName];
+    }
+
+    $message = implode(',', $parts);
+    $expectedSignature = base64_encode(hash_hmac('sha256', $message, $secretKey, true));
+
+    return hash_equals($expectedSignature, $payload['signature']);
+}
+
+function esewaFail(string $publicMessage, string $logMessage): void {
+    logDebug('ERROR: ' . $logMessage);
+    setAlert($publicMessage, 'danger');
+    redirect(BASE_URL . '/pages/public/viewbus.php');
+    exit();
 }
 
 logDebug("=== eSewa Success Callback Started ===");
-logDebug("GET params: " . print_r($_GET, true));
 logDebug("Session ID: " . session_id());
 logDebug("User ID: " . getUserId());
 
-$pageTitle = "Payment Processing - " . SITE_NAME;
-
 $data = $_GET['data'] ?? '';
-logDebug("Encoded data received: " . ($data ? 'Yes' : 'No'));
-
-if (empty($data)) {
-    logDebug("ERROR: No data parameter received");
-    setAlert('Invalid payment response. Please contact support.', 'danger');
-    redirect(BASE_URL . '/pages/public/viewbus.php');
-    exit();
+if (!is_string($data) || $data === '') {
+    esewaFail('Invalid payment response. Please contact support.', 'No data parameter received.');
 }
 
-$decodedData = json_decode(base64_decode($data), true);
-logDebug("Decoded payment data: " . print_r($decodedData, true));
-
-if (!$decodedData) {
-    logDebug("ERROR: Failed to decode payment data");
-    setAlert('Invalid payment data. Please contact support.', 'danger');
-    redirect(BASE_URL . '/pages/public/viewbus.php');
-    exit();
+$decodedJson = base64_decode($data, true);
+if ($decodedJson === false) {
+    esewaFail('Invalid payment data. Please contact support.', 'Base64 decoding failed.');
 }
 
-if (!isset($decodedData['status']) || $decodedData['status'] !== 'COMPLETE') {
-    logDebug("ERROR: Payment not completed. Status: " . ($decodedData['status'] ?? 'not set'));
-    setAlert('Payment was not completed. Please try again.', 'danger');
-    redirect(BASE_URL . '/pages/public/viewbus.php');
-    exit();
+$decodedData = json_decode($decodedJson, true);
+if (!is_array($decodedData)) {
+    esewaFail('Invalid payment data. Please contact support.', 'JSON decoding failed.');
 }
 
-logDebug("Payment status: COMPLETE");
+logDebug('Payment status: ' . ($decodedData['status'] ?? 'not set'));
+logDebug('Response transaction UUID: ' . ($decodedData['transaction_uuid'] ?? 'not set'));
+logDebug('Response product code: ' . ($decodedData['product_code'] ?? 'not set'));
+
+if (($decodedData['status'] ?? '') !== 'COMPLETE') {
+    esewaFail('Payment was not completed. Please try again.', 'Payment status is not COMPLETE.');
+}
+
+$pendingReservation = getPendingReservation();
+$transactionUuid = (string) getTransactionUuid();
+
+if (!$pendingReservation || !is_array($pendingReservation)) {
+    esewaFail('Reservation data not found. Please try booking again.', 'No pending reservation in session.');
+}
+
+$pendingUuid = (string) ($pendingReservation['transaction_uuid'] ?? '');
+$responseUuid = (string) ($decodedData['transaction_uuid'] ?? '');
+
+if ($transactionUuid === '' || $pendingUuid === '' || !hash_equals($pendingUuid, $transactionUuid) || !hash_equals($transactionUuid, $responseUuid)) {
+    esewaFail('Transaction verification failed. Please contact support.', 'Transaction UUID mismatch.');
+}
+
+$secretKey = (string) app_env('ESEWA_SECRET_KEY', '');
+if ($secretKey === '') {
+    esewaFail('Payment verification is not configured. Please contact support.', 'ESEWA_SECRET_KEY is missing.');
+}
+
+if (!esewaVerifySignature($decodedData, $secretKey)) {
+    esewaFail('Payment signature verification failed. Please contact support.', 'Invalid eSewa signature.');
+}
+
+$configuredProductCode = (string) app_env('ESEWA_PRODUCT_CODE', 'EPAYTEST');
+$responseProductCode = (string) ($decodedData['product_code'] ?? '');
+if ($configuredProductCode === '' || !hash_equals($configuredProductCode, $responseProductCode)) {
+    esewaFail('Payment product verification failed. Please contact support.', 'Product code mismatch.');
+}
+
+$seatNumbers = $pendingReservation['seat_numbers'] ?? ($pendingReservation['seat_number'] ?? []);
+if (!is_array($seatNumbers)) {
+    $seatNumbers = explode(',', (string) $seatNumbers);
+}
+$seatNumbers = array_values(array_unique(array_filter(array_map('intval', $seatNumbers), function ($n) {
+    return $n > 0;
+})));
+sort($seatNumbers, SORT_NUMERIC);
+
+if (empty($seatNumbers)) {
+    esewaFail('Reservation seats are missing. Please contact support.', 'No valid seats in pending reservation.');
+}
 
 $database = new Database();
 $db = $database->getConnection();
 $reservation = new Reservation($db);
 $bus = new Bus($db);
 
-$pendingReservation = getPendingReservation();
-$transactionUuid = getTransactionUuid();
-
-logDebug("Pending reservation from session: " . print_r($pendingReservation, true));
-logDebug("Transaction UUID from session: " . $transactionUuid);
-
-if (!$pendingReservation) {
-    logDebug("ERROR: No pending reservation in session");
-    setAlert('Reservation data not found. Please try booking again.', 'danger');
-    redirect(BASE_URL . '/pages/public/viewbus.php');
-    exit();
+$busData = $bus->getById((int) $pendingReservation['bus_id']);
+if (!$busData) {
+    esewaFail('Bus information not found. Please contact support.', 'Bus not found for pending reservation.');
 }
 
-$responseUuid = $decodedData['transaction_uuid'] ?? '';
-logDebug("Comparing UUIDs - Session: {$transactionUuid}, Response: {$responseUuid}");
+$pricePerSeat = isset($pendingReservation['price_per_seat']) && is_numeric($pendingReservation['price_per_seat'])
+    ? round((float) $pendingReservation['price_per_seat'], 2)
+    : round((float) $busData['price'], 2);
 
-if ($transactionUuid !== $responseUuid) {
-    logDebug("ERROR: Transaction UUID mismatch");
-    setAlert('Transaction verification failed. Please contact support with code: ' . $responseUuid, 'danger');
-    redirect(BASE_URL . '/pages/public/viewbus.php');
-    exit();
+if ($pricePerSeat <= 0) {
+    esewaFail('Payment amount could not be verified. Please contact support.', 'Invalid price per seat.');
 }
 
-logDebug("Transaction UUID verified successfully");
+$pendingAmountPaisa = esewaMoneyToPaisa($pendingReservation['amount'] ?? null);
+$responseAmountPaisa = esewaMoneyToPaisa($decodedData['total_amount'] ?? null);
+$calculatedAmountPaisa = (int) round($pricePerSeat * count($seatNumbers) * 100);
 
-$transactionCode = $decodedData['transaction_code'] ?? $responseUuid;
-logDebug("Transaction code: " . $transactionCode);
-
-// Handle multiple seats
-if (isset($pendingReservation['seat_numbers'])) {
-    $seatNumbers = is_array($pendingReservation['seat_numbers'])
-        ? $pendingReservation['seat_numbers']
-        : array_map('intval', explode(',', (string) $pendingReservation['seat_numbers']));
-
-    $seatNumbers = array_values(array_unique(array_filter(array_map('intval', $seatNumbers), function ($n) { return $n > 0; })));
-    sort($seatNumbers);
-    logDebug("Multiple seats reservation: " . implode(',', $seatNumbers));
-
-    $busData = $bus->getById($pendingReservation['bus_id']);
-    if (!$busData) {
-        logDebug("ERROR: Bus not found");
-        setAlert('Bus information not found. Contact support with transaction: ' . $transactionCode, 'danger');
-        redirect(BASE_URL . '/pages/public/viewbus.php');
-        exit();
-    }
-
-    try {
-        $reservationIds = $reservation->createMultipleAtomic(
-            (int) $pendingReservation['bus_id'],
-            getUserId(),
-            $seatNumbers,
-            $pendingReservation['booking_date'],
-            $pendingReservation['passenger_name'],
-            $pendingReservation['passenger_phone'],
-            $busData['price'],
-            $transactionCode,
-            'esewa'
-        );
-
-        logDebug("Multiple reservations result: " . print_r($reservationIds, true));
-
-        if ($reservationIds && is_array($reservationIds)) {
-            // Seat count is decremented atomically inside createMultipleAtomic().
-            clearPendingReservation();
-            logDebug("Multiple reservations created successfully");
-            setAlert('Payment successful! Your ' . count($seatNumbers) . ' seat(s) are confirmed.', 'success');
-            redirect(BASE_URL . '/pages/user/reservations.php');
-            exit();
-        }
-
-        logDebug("ERROR: Multiple reservation creation failed");
-        setAlert('Payment received but reservation failed. Contact support with transaction: ' . $transactionCode, 'danger');
-        redirect(BASE_URL . '/pages/public/viewbus.php');
-        exit();
-    } catch (Throwable $e) {
-        logDebug("EXCEPTION during multiple reservation creation: " . $e->getMessage());
-        $msg = ($e instanceof RuntimeException) ? $e->getMessage() : 'An error occurred while confirming your reservation.';
-        setAlert('Payment received but reservation could not be confirmed: ' . $msg . ' Contact support with transaction: ' . $transactionCode, 'danger');
-        redirect(BASE_URL . '/pages/public/viewbus.php');
-        exit();
-    }
-} else {
-    // Single seat (legacy support)
-    $busData = $bus->getById($pendingReservation['bus_id']);
-    if (!$busData) {
-        logDebug("ERROR: Bus not found");
-        setAlert('Bus information not found. Contact support with transaction: ' . $transactionCode, 'danger');
-        redirect(BASE_URL . '/pages/public/viewbus.php');
-        exit();
-    }
-
-    try {
-        $reservationId = $reservation->createSingleAtomic(
-            (int) $pendingReservation['bus_id'],
-            getUserId(),
-            (int) $pendingReservation['seat_number'],
-            $pendingReservation['booking_date'],
-            $pendingReservation['passenger_name'],
-            $pendingReservation['passenger_phone'],
-            $busData['price'],
-            $transactionCode,
-            'esewa'
-        );
-
-        logDebug("Single reservation result: " . ($reservationId ? "Success - ID: {$reservationId}" : "Failed"));
-
-        if ($reservationId) {
-            // Seat count is decremented atomically inside createSingleAtomic().
-            clearPendingReservation();
-            logDebug("Single reservation created successfully");
-            setAlert('Payment successful! Your reservation is confirmed. Booking ID: ' . $reservationId, 'success');
-            redirect(BASE_URL . '/pages/user/reservations.php');
-            exit();
-        }
-
-        logDebug("ERROR: Single reservation creation failed");
-        setAlert('Payment received but reservation failed. Contact support with transaction: ' . $transactionCode, 'danger');
-        redirect(BASE_URL . '/pages/public/viewbus.php');
-        exit();
-    } catch (Throwable $e) {
-        logDebug("EXCEPTION during single reservation creation: " . $e->getMessage());
-        $msg = ($e instanceof RuntimeException) ? $e->getMessage() : 'An error occurred while confirming your reservation.';
-        setAlert('Payment received but reservation could not be confirmed: ' . $msg . ' Contact support with transaction: ' . $transactionCode, 'danger');
-        redirect(BASE_URL . '/pages/public/viewbus.php');
-        exit();
-    }
+if ($pendingAmountPaisa === null || $responseAmountPaisa === null
+    || $pendingAmountPaisa !== $calculatedAmountPaisa
+    || $responseAmountPaisa !== $pendingAmountPaisa) {
+    esewaFail('Payment amount verification failed. Please contact support.', 'Amount mismatch.');
 }
-?>
+
+$transactionCode = preg_replace('/[^A-Za-z0-9._-]/', '', (string) ($decodedData['transaction_code'] ?? ''));
+if ($transactionCode === '') {
+    $transactionCode = $responseUuid;
+}
+$transactionCode = substr($transactionCode, 0, 100);
+
+try {
+    $reservationIds = $reservation->createMultipleAtomic(
+        (int) $pendingReservation['bus_id'],
+        getUserId(),
+        $seatNumbers,
+        $pendingReservation['booking_date'],
+        $pendingReservation['passenger_name'],
+        $pendingReservation['passenger_phone'],
+        $pricePerSeat,
+        $transactionCode,
+        'esewa'
+    );
+
+    logDebug("Reservations created: " . print_r($reservationIds, true));
+
+    if ($reservationIds && is_array($reservationIds)) {
+        clearPendingReservation();
+        setAlert('Payment successful! Your ' . count($seatNumbers) . ' seat(s) are confirmed.', 'success');
+        redirect(BASE_URL . '/pages/user/reservations.php');
+        exit();
+    }
+
+    esewaFail('Payment received but reservation failed. Contact support with transaction: ' . $transactionCode, 'Reservation creation returned no IDs.');
+} catch (Throwable $e) {
+    logDebug("EXCEPTION during reservation creation: " . $e->getMessage());
+    $message = ($e instanceof RuntimeException) ? $e->getMessage() : 'An error occurred while confirming your reservation.';
+    esewaFail('Payment received but reservation could not be confirmed: ' . $message . ' Contact support with transaction: ' . $transactionCode, 'Reservation exception: ' . $e->getMessage());
+}

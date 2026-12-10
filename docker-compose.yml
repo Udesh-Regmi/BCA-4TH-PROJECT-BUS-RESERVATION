@@ -12,9 +12,13 @@ services:
       DB_HOST: db
       DB_PORT: "3306"
       DB_SOCKET: ""
+      DB_USER: ${DOCKER_DB_USER:-bus_user}
+      DB_PASS: ${DB_PASS:-change_me_strong_password}
     depends_on:
       db:
         condition: service_healthy
+    networks:
+      - bus-net
     restart: unless-stopped
 
   db:
@@ -22,18 +26,26 @@ services:
     container_name: bus-reservation-db
     environment:
       MYSQL_DATABASE: ${DB_NAME:-bus_reservation}
-      MYSQL_ROOT_PASSWORD: ${DB_PASS:-change_me_root_password}
+      MYSQL_USER: ${DOCKER_DB_USER:-bus_user}
+      MYSQL_PASSWORD: ${DB_PASS:-change_me_strong_password}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change_me_root_password}
     command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
     volumes:
       - db_data:/var/lib/mysql
-      - ./.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./database/docker/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent || exit 1"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 20
       start_period: 60s
+    networks:
+      - bus-net
     restart: unless-stopped
+
+networks:
+  bus-net:
+    driver: bridge
 
 volumes:
   db_data:

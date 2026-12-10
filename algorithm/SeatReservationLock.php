@@ -26,6 +26,9 @@ class SeatReservationLock
     /** @var string[] currently held lock names */
     private $heldLocks = [];
 
+    /** @var bool true when the server rejects named-lock SQL */
+    private $disabled = false;
+
     public function __construct(PDO $conn, int $lockTimeout = 5, int $maxAttempts = 3, int $baseBackoffUs = 100000)
     {
         $this->conn = $conn;
@@ -71,7 +74,23 @@ class SeatReservationLock
 
         $acquired = [];
         foreach ($lockNames as $lockName) {
-            if (!$this->acquireSingleWithRetry($lockName)) {
+            if ($this->disabled) {
+                // Shared hosts may disable GET_LOCK. Fall back to the database
+                // transaction + unique seat_lock_key guard in the model.
+                $this->releaseNames($acquired);
+                $this->heldLocks = [];
+                return true;
+            }
+
+            $locked = $this->acquireSingleWithRetry($lockName);
+            if ($this->disabled) {
+                // Named locks are unavailable; release partial acquisitions and
+                // let the transaction + unique key protect the booking.
+                $this->releaseNames($acquired);
+                $this->heldLocks = [];
+                return true;
+            }
+            if (!$locked) {
                 // Roll back any partial acquisitions.
                 $this->releaseNames($acquired);
                 throw new RuntimeException('Unable to acquire seat lock. Another booking is in progress. Please try again.');
@@ -102,8 +121,15 @@ class SeatReservationLock
     {
         $attempt = 0;
         while ($attempt < $this->maxAttempts) {
+            if ($this->disabled) {
+                return true;
+            }
+
             $attempt++;
             $result = $this->tryGetLock($lockName, $this->lockTimeout);
+            if ($this->disabled) {
+                return true;
+            }
             if ($result === true) {
                 return true;
             }
@@ -138,11 +164,19 @@ class SeatReservationLock
      */
     private function tryGetLock(string $lockName, int $timeout): ?bool
     {
-        $stmt = $this->conn->prepare('SELECT GET_LOCK(:lock_name, :timeout) AS lock_result');
-        $stmt->bindValue(':lock_name', $lockName, PDO::PARAM_STR);
-        $stmt->bindValue(':timeout', $timeout, PDO::PARAM_INT);
-        $stmt->execute();
-        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        try {
+            $stmt = $this->conn->prepare('SELECT GET_LOCK(:lock_name, :timeout) AS lock_result');
+            $stmt->bindValue(':lock_name', $lockName, PDO::PARAM_STR);
+            $stmt->bindValue(':timeout', $timeout, PDO::PARAM_INT);
+            $stmt->execute();
+            $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+            // Some shared hosts disable GET_LOCK/RELEASE_LOCK. Degrade to the
+            // transactional unique-key guard instead of failing every booking.
+            $this->disabled = true;
+            error_log('SeatReservationLock named locks unavailable: ' . $e->getMessage());
+            return null;
+        }
 
         if (!$row) {
             return null;

@@ -1,13 +1,11 @@
 <?php
+require_once __DIR__ . '/env.php';
+
 class Database {
     private $conn;
 
     private function env(string $key, $default = null) {
-        $value = getenv($key);
-        if ($value === false || $value === '') {
-            return $default;
-        }
-        return $value;
+        return app_env($key, $default);
     }
 
     public function getConnection() {
@@ -16,7 +14,7 @@ class Database {
         $password = $this->env('DB_PASS', '');
         $host = $this->env('DB_HOST', '127.0.0.1');
         $port = $this->env('DB_PORT', '3306');
-        $socket = $this->env('DB_SOCKET', '/opt/lampp/var/mysql/mysql.sock');
+        $socket = $this->env('DB_SOCKET', '');
         $charset = $this->env('DB_CHARSET', 'utf8mb4');
 
         try {

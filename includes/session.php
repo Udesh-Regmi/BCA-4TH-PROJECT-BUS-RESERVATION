@@ -4,7 +4,8 @@
 // Start session if not already started
 if (session_status() === PHP_SESSION_NONE) {
     $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-        || (isset($_SERVER['SERVER_PORT']) && (int) $_SERVER['SERVER_PORT'] === 443);
+        || (isset($_SERVER['SERVER_PORT']) && (int) $_SERVER['SERVER_PORT'] === 443)
+        || (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower((string) $_SERVER['HTTP_X_FORWARDED_PROTO']) === 'https');
 
     // Harden session cookie params (production-safe; cookie_secure activates on HTTPS).
     if (PHP_VERSION_ID >= 70300) {
@@ -51,11 +52,10 @@ function isUser() {
  */
 function requireLogin() {
     if (!isLoggedIn()) {
-        if (defined('BASE_URL')) {
-            header("Location: " . BASE_URL . "/pages/public/login.php");
-        } else {
-            header("Location: /BusReservation/pages/public/login.php");
+        if (!defined('BASE_URL')) {
+            require_once __DIR__ . '/../config/constants.php';
         }
+        header("Location: " . BASE_URL . "/pages/public/login.php");
         exit();
     }
 }
@@ -66,11 +66,10 @@ function requireLogin() {
 function requireAdmin() {
     requireLogin();
     if (!isAdmin()) {
-        if (defined('BASE_URL')) {
-            header("Location: " . BASE_URL . "/pages/public/login.php");
-        } else {
-            header("Location: /BusReservation/pages/public/login.php");
+        if (!defined('BASE_URL')) {
+            require_once __DIR__ . '/../config/constants.php';
         }
+        header("Location: " . BASE_URL . "/pages/public/login.php");
         exit();
     }
 }
@@ -146,11 +145,10 @@ function getTransactionUuid() {
 function logout() {
     session_unset();
     session_destroy();
-    if (defined('BASE_URL')) {
-        header("Location: " . BASE_URL . "/pages/public/login.php");
-    } else {
-        header("Location: /BusReservation/pages/public/login.php");
+    if (!defined('BASE_URL')) {
+        require_once __DIR__ . '/../config/constants.php';
     }
+    header("Location: " . BASE_URL . "/pages/public/login.php");
     exit();
 }
 ?>

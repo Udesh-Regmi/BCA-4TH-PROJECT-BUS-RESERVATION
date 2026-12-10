@@ -1,0 +1,27 @@
+# Bus Reservation System - shared hosting / Apache security rules
+Options -Indexes
+DirectoryIndex index.php
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Block direct access to application internals.
+    RewriteRule ^(?:config|includes|models|algorithm|middleware|database|deployment|docker|logs)(?:/|$) - [F,L,NC]
+
+    # Block dotfiles such as .env and .git.
+    RewriteRule (^|/)\. - [F,L]
+
+    # Block SQL dumps, logs, config dumps, docs, and editor backups.
+    RewriteRule \.(?:sql|log|ini|env|md|bak|swp|dist)$ - [F,L,NC]
+
+    # Block local test/debug helpers even if they were uploaded by mistake.
+    RewriteRule (?:^|/)(?:test[^/]*\.php|debugnav\.php)$ - [F,L,NC]
+</IfModule>
+
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set X-XSS-Protection "0"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
+</IfModule>

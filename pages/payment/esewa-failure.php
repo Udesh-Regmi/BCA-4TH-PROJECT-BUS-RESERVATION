@@ -1,9 +1,10 @@
 <?php
-require_once '../../config/database.php';
-require_once '../../config/constants.php';
-require_once '../../includes/session.php';
+require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../config/constants.php';
+require_once __DIR__ . '/../../includes/session.php';
+require_once __DIR__ . '/../../includes/functions.php';
 
-error_log("eSewa Failure - GET data: " . print_r($_GET, true));
+error_log('eSewa Failure callback received.');
 
 clearPendingReservation();
 

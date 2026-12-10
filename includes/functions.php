@@ -11,7 +11,16 @@ function sanitize($data) {
         }
         return $data;
     }
-    $data = trim($data);
+    if ($data === null) {
+        return '';
+    }
+    if (is_bool($data)) {
+        return $data ? '1' : '';
+    }
+    if (!is_scalar($data)) {
+        return '';
+    }
+    $data = trim((string) $data);
     $data = stripslashes($data);
     $data = htmlspecialchars($data, ENT_QUOTES, 'UTF-8');
     return $data;
@@ -64,6 +73,25 @@ function displayAlert() {
         $message = htmlspecialchars($alert['message']);
         echo "<div class='alert alert-{$type}' id='alert'>{$message}</div>";
     }
+}
+
+/**
+ * Validate a YYYY-MM-DD booking date.
+ * By default, past dates are rejected.
+ */
+function isValidBookingDate($date, $allowPast = false) {
+    if (!is_string($date)) {
+        return false;
+    }
+    $date = trim($date);
+    $parsed = DateTime::createFromFormat('!Y-m-d', $date);
+    if (!$parsed || $parsed->format('Y-m-d') !== $date) {
+        return false;
+    }
+    if (!$allowPast && $parsed < new DateTime('today')) {
+        return false;
+    }
+    return true;
 }
 
 /**

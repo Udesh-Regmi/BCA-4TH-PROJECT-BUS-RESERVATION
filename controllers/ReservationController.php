@@ -37,8 +37,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $bookingDate = sanitize($input['booking_date'] ?? '');
         $passengerName = sanitize($input['passenger_name'] ?? '');
         $passengerPhone = sanitize($input['passenger_phone'] ?? '');
-        $paymentMethod = sanitize($input['payment_method'] ?? 'cash');
-        $transactionId = sanitize($input['transaction_id'] ?? null);
+        $paymentMethod = strtolower(sanitize($input['payment_method'] ?? 'cash'));
+        $transactionId = sanitize($input['transaction_id'] ?? '');
+        if ($transactionId === '') {
+            $transactionId = 'TXN' . bin2hex(random_bytes(8));
+        }
 
         $seatNumbersArray = array_filter(array_map('intval', explode(',', (string) $seatNumbers)), function ($n) { return $n > 0; });
         $seatNumbersArray = array_values(array_unique($seatNumbersArray));
@@ -60,6 +63,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($busId <= 0 || empty($bookingDate) || empty($passengerName) || empty($passengerPhone)) {
             $respond(false, 'Missing required reservation details');
+        }
+        if (!isValidBookingDate($bookingDate)) {
+            $respond(false, 'Invalid or past booking date');
+        }
+        if (!in_array($paymentMethod, ['cash', 'esewa'], true)) {
+            $respond(false, 'Invalid payment method');
+        }
+        if ($paymentMethod === 'esewa') {
+            $respond(false, 'eSewa reservations must be completed through the payment gateway.');
         }
 
         $busData = $bus->getById($busId);
@@ -100,8 +112,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $bookingDate = sanitize($input['booking_date'] ?? '');
         $passengerName = sanitize($input['passenger_name'] ?? '');
         $passengerPhone = sanitize($input['passenger_phone'] ?? '');
-        $paymentMethod = sanitize($input['payment_method'] ?? 'cash');
-        $transactionId = sanitize($input['transaction_id'] ?? null);
+        $paymentMethod = strtolower(sanitize($input['payment_method'] ?? 'cash'));
+        $transactionId = sanitize($input['transaction_id'] ?? '');
+        if ($transactionId === '') {
+            $transactionId = 'TXN' . bin2hex(random_bytes(8));
+        }
 
         $respond = function ($success, $message, $redirectUrl = null) use ($contentType, $busId) {
             if (stripos($contentType, 'application/json') !== false) {
@@ -116,6 +131,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if ($busId <= 0 || $seatNumber <= 0 || empty($bookingDate) || empty($passengerName) || empty($passengerPhone)) {
             $respond(false, 'Missing required reservation details');
+        }
+        if (!isValidBookingDate($bookingDate)) {
+            $respond(false, 'Invalid or past booking date');
+        }
+        if (!in_array($paymentMethod, ['cash', 'esewa'], true)) {
+            $respond(false, 'Invalid payment method');
+        }
+        if ($paymentMethod === 'esewa') {
+            $respond(false, 'eSewa reservations must be completed through the payment gateway.');
         }
 
         $busData = $bus->getById($busId);
@@ -168,9 +192,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $isAdminUser = isAdmin();
             $withinEditWindow = $reservation->canUserEditWithinHours($reservationData['created_at'], 4);
 
+            $busForUpdate = $bus->getById($reservationData['bus_id']);
+            $totalSeatsForUpdate = $busForUpdate ? (int) $busForUpdate['total_seats'] : 0;
+
             if (!$isAdminUser && !$withinEditWindow) {
                 setAlert('You can update reservation details only within 4 hours of booking', 'warning');
-            } elseif ($seatNumber <= 0) {
+            } elseif (empty($passengerName) || empty($passengerPhone)) {
+                setAlert('Passenger name and phone are required', 'danger');
+            } elseif (!isValidBookingDate($bookingDate, true)) {
+                setAlert('Invalid booking date', 'danger');
+            } elseif ($seatNumber <= 0 || $seatNumber > $totalSeatsForUpdate) {
                 setAlert('Invalid seat number selected', 'danger');
             } elseif (!$reservation->isSeatAvailableForUpdate($id, $reservationData['bus_id'], $seatNumber, $bookingDate)) {
                 setAlert('Selected seat is already reserved for this date', 'danger');
@@ -277,15 +308,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $status = sanitize($input['status'] ?? '');
 
         $resData = $reservation->getById($id);
-        $shouldRestoreSeat = $resData && $resData['status'] !== 'cancelled' && $status === 'cancelled';
-
-        if ($reservation->updateStatus($id, $status)) {
-            if ($shouldRestoreSeat) {
-                $bus->recalculateAvailableSeats($resData['bus_id']);
-            }
+        if (!$resData) {
+            setAlert('Reservation not found', 'danger');
+        } elseif (!in_array($status, ['pending', 'confirmed', 'cancelled'], true)) {
+            setAlert('Invalid reservation status', 'danger');
+        } elseif ($reservation->updateStatus($id, $status)) {
+            $bus->recalculateAvailableSeats($resData['bus_id']);
             setAlert('Status updated successfully!', 'success');
         } else {
-            setAlert('Failed to update status', 'danger');
+            setAlert('Failed to update status. The seat may already be booked.', 'danger');
         }
         redirect(BASE_URL . '/pages/admin/reservations/index.php');
         exit();

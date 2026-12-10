@@ -1,10 +1,11 @@
 <?php
 header('Content-Type: application/json');
-require_once '../config/database.php';
-require_once '../config/constants.php';
-require_once '../includes/session.php';
-require_once '../models/Reservation.php';
-require_once '../models/Bus.php';
+require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../config/constants.php';
+require_once __DIR__ . '/../includes/session.php';
+require_once __DIR__ . '/../includes/functions.php';
+require_once __DIR__ . '/../models/Reservation.php';
+require_once __DIR__ . '/../models/Bus.php';
 
 if (!isLoggedIn()) {
     http_response_code(401);
@@ -31,6 +32,11 @@ switch ($method) {
         if ($id) {
             $resData = $reservation->getById($id);
             if ($resData) {
+                if (!isAdmin() && (int) $resData['user_id'] !== (int) $_SESSION['user_id']) {
+                    http_response_code(403);
+                    $response['message'] = 'Unauthorized';
+                    break;
+                }
                 $response['success'] = true;
                 $response['data'] = $resData;
             } else {
@@ -40,6 +46,15 @@ switch ($method) {
         } elseif ($transactionId) {
             $reservations = $reservation->getAllByTransactionId($transactionId);
             if ($reservations) {
+                if (!isAdmin()) {
+                    foreach ($reservations as $row) {
+                        if ((int) $row['user_id'] !== (int) $_SESSION['user_id']) {
+                            http_response_code(403);
+                            $response['message'] = 'Unauthorized';
+                            break 2;
+                        }
+                    }
+                }
                 $response['success'] = true;
                 $response['data'] = $reservations;
             } else {
@@ -50,6 +65,11 @@ switch ($method) {
             $response['success'] = true;
             $response['data'] = ['reserved_seats' => $reservation->getReservedSeats($busId, $date)];
         } elseif ($userId) {
+            if (!isAdmin() && $userId !== (int) $_SESSION['user_id']) {
+                http_response_code(403);
+                $response['message'] = 'Unauthorized';
+                break;
+            }
             $response['success'] = true;
             $response['data'] = $reservation->getByUserId($userId);
         } elseif (isAdmin()) {
@@ -74,8 +94,11 @@ switch ($method) {
         $bookingDate = isset($data['booking_date']) ? sanitize($data['booking_date']) : '';
         $passengerName = sanitize($data['passenger_name'] ?? '');
         $passengerPhone = sanitize($data['passenger_phone'] ?? '');
-        $paymentMethod = sanitize($data['payment_method'] ?? 'cash');
-        $transactionId = isset($data['transaction_id']) ? sanitize($data['transaction_id']) : ('TXN' . time() . rand(1000, 9999));
+        $paymentMethod = strtolower(sanitize($data['payment_method'] ?? 'cash'));
+        $transactionId = sanitize($data['transaction_id'] ?? '');
+        if ($transactionId === '') {
+            $transactionId = 'TXN' . bin2hex(random_bytes(8));
+        }
 
         $busData = $bus->getById($busId);
         if (!$busData) {
@@ -86,6 +109,21 @@ switch ($method) {
         if (empty($bookingDate) || empty($passengerName) || empty($passengerPhone)) {
             http_response_code(400);
             $response['message'] = 'Missing required reservation details';
+            break;
+        }
+        if (!isValidBookingDate($bookingDate)) {
+            http_response_code(400);
+            $response['message'] = 'Invalid or past booking date';
+            break;
+        }
+        if (!in_array($paymentMethod, ['cash', 'esewa'], true)) {
+            http_response_code(400);
+            $response['message'] = 'Invalid payment method';
+            break;
+        }
+        if ($paymentMethod === 'esewa') {
+            http_response_code(400);
+            $response['message'] = 'eSewa reservations must be completed through the payment gateway';
             break;
         }
 
@@ -156,19 +194,61 @@ switch ($method) {
         $status = isset($data['status']) ? sanitize($data['status']) : null;
         $transactionId = isset($data['transaction_id']) ? sanitize($data['transaction_id']) : null;
 
-        if ($transactionId && $status) {
+        if (!in_array($status, ['pending', 'confirmed', 'cancelled'], true)) {
+            http_response_code(400);
+            $response['message'] = 'Invalid reservation status';
+            break;
+        }
+
+        if (!isAdmin() && $status !== 'cancelled') {
+            http_response_code(403);
+            $response['message'] = 'Users may only cancel reservations';
+            break;
+        }
+
+        if ($transactionId) {
+            $reservations = $reservation->getAllByTransactionId($transactionId);
+            if (!$reservations) {
+                http_response_code(404);
+                $response['message'] = 'Reservations not found';
+                break;
+            }
+            if (!isAdmin()) {
+                foreach ($reservations as $row) {
+                    if ((int) $row['user_id'] !== (int) $_SESSION['user_id']) {
+                        http_response_code(403);
+                        $response['message'] = 'Unauthorized';
+                        break 2;
+                    }
+                }
+            }
             if ($reservation->updateStatusByTransactionId($transactionId, $status)) {
+                foreach (array_unique(array_column($reservations, 'bus_id')) as $affectedBusId) {
+                    $bus->recalculateAvailableSeats((int) $affectedBusId);
+                }
                 $response['success'] = true;
                 $response['message'] = 'Reservations updated successfully';
             } else {
                 $response['message'] = 'Failed to update reservations';
             }
-        } elseif ($id && $status) {
+        } elseif ($id) {
+            $resData = $reservation->getById($id);
+            if (!$resData) {
+                http_response_code(404);
+                $response['message'] = 'Reservation not found';
+                break;
+            }
+            if (!isAdmin() && (int) $resData['user_id'] !== (int) $_SESSION['user_id']) {
+                http_response_code(403);
+                $response['message'] = 'Unauthorized';
+                break;
+            }
             if ($reservation->updateStatus($id, $status)) {
+                $bus->recalculateAvailableSeats((int) $resData['bus_id']);
                 $response['success'] = true;
                 $response['message'] = 'Reservation updated successfully';
             } else {
-                $response['message'] = 'Failed to update reservation';
+                $response['message'] = 'Failed to update reservation. The seat may already be booked.';
             }
         } else {
             http_response_code(400);
@@ -186,13 +266,20 @@ switch ($method) {
             break;
         }
 
-        if (!isAdmin() && $resData['user_id'] != $_SESSION['user_id']) {
+        if (!isAdmin() && (int) $resData['user_id'] !== (int) $_SESSION['user_id']) {
             http_response_code(403);
             $response['message'] = 'Unauthorized';
             break;
         }
+        if (!isAdmin() && $resData['status'] !== 'cancelled') {
+            http_response_code(403);
+            $response['message'] = 'Only cancelled reservations can be deleted by users';
+            break;
+        }
 
+        $busId = (int) $resData['bus_id'];
         if ($reservation->delete($id)) {
+            $bus->recalculateAvailableSeats($busId);
             $response['success'] = true;
             $response['message'] = 'Reservation deleted successfully';
         } else {

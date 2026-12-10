@@ -1,7 +1,7 @@
 <?php
 // Ensure BASE_URL is defined
 if (!defined('BASE_URL')) {
-    define('BASE_URL', 'http://localhost/BusReservation');
+    require_once __DIR__ . '/../../config/constants.php';
 }
 
 // Ensure session functions are available

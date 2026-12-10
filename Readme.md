@@ -3,7 +3,7 @@
 
 A comprehensive bus reservation platform built with **native PHP, MySQL, HTML, CSS, and JavaScript** following modular architecture without frameworks. Features role-based access (Admin/User), seat selection, and payment integration.
 
-Live Demo :(Bus Sewa) [https://bussewa.infinityfreeapp.com/BCA-4TH-PROJECT-BUS-RESERVATION/pages/public/home.php]
+Live Demo: [Bus Sewa](https://bussewa.infinityfreeapp.com/)
 
 <p align="center">
   <img src="https://img.shields.io/badge/PHP-8.x-blue?style=for-the-badge">
@@ -17,6 +17,8 @@ Live Demo :(Bus Sewa) [https://bussewa.infinityfreeapp.com/BCA-4TH-PROJECT-BUS-R
 - [Features](#-features)
 - [Screenshots](#-screenshots)
 - [Installation](#-installation--setup)
+- [Docker Deployment Guide](deployment/docker/README.md)
+- [InfinityFree Deployment Guide](deployment/infinityfree/README.md)
 - [Project Structure](#-project-structure)
 - [System Architecture](#-system-architecture)
 - [Payment Integration](#-esewa-payment-integration)
@@ -91,63 +93,63 @@ Live Demo :(Bus Sewa) [https://bussewa.infinityfreeapp.com/BCA-4TH-PROJECT-BUS-R
 ## 🚀 **Installation & Setup**
 
 ### **Prerequisites**
-- PHP 7.4 or higher
-- MySQL 5.7 or higher
-- Apache/Nginx web server
-- Composer (optional)
+- PHP 7.4 or higher (PHP 8.x recommended) with `pdo_mysql`
+- MySQL 5.7+ / MariaDB 10.3+
+- Apache with `mod_rewrite` (or Docker)
+- No Composer dependencies are required
 
-### **Step-by-Step Installation**
+The application reads configuration from, in order of precedence:
 
-1. **Clone the repository**
+1. Real environment variables (`getenv`)
+2. `config/config.local.php` (InfinityFree / shared hosting)
+3. `.env` (local development / Docker Compose)
+4. Built-in defaults
+
+### **Option A: Docker Compose (recommended for local deployment)**
+
+1. Create the local environment file. **Never commit it.**
 ```bash
-git clone https://github.com/Udesh-Regmi/BCA-4TH-PROJECT-BUS-RESERVATION
-cd BCA-4TH-PROJECT-BUS-RESERVATION
+cp .env.example .env
 ```
-
-2. **Database Setup**
-```sql
--- Create database
-CREATE DATABASE bus_reservation;
-
--- Import provided SQL file
-mysql -u root -p bus_reservation < database/bus_reservation.sql
-```
-
-3. **Configure Database**
-Edit `config/database.php`:
-```php
-private $host = "localhost";
-private $db_name = "bus_reservation";
-private $username = "root";      // Your MySQL username
-private $password = "";          // Your MySQL password
-```
-
-4. **Configure Base URL**
-Update constants in `config/constants.php`:
-```php
-define('BASE_URL', 'http://localhost/BusReservation/');
-define('SITE_NAME', 'Bus Reservation System');
-```
-
-5. **Set Permissions**
+2. Set a strong `DB_PASS` and, optionally, `MYSQL_ROOT_PASSWORD`.
+3. Start the stack:
 ```bash
-chmod 755 -R uploads/
-chmod 644 config/database.php
+docker compose up -d --build
+```
+4. Open <http://localhost:8000>.
+5. View logs with `docker compose logs -f app`.
+
+The Docker schema is imported automatically from `database/docker/schema.sql` on the first start of an empty volume. If you change the schema or want a clean database, run `docker compose down -v` (this deletes Docker DB data) and start again.
+
+To upgrade an existing database without deleting data, run `database/migrations/2026-12-09_seat_lock_key.sql` once. Full instructions are in [deployment/docker/README.md](deployment/docker/README.md).
+
+### **Option B: InfinityFree / shared hosting**
+
+1. Create a database in the InfinityFree control panel.
+2. Upload the project files.
+3. In phpMyAdmin, import **`database/infinityfree/schema.sql`**. Do not use the Docker schema there: InfinityFree does not allow `CREATE VIEW`, `TRIGGER`, `PROCEDURE`, or `FUNCTION`.
+4. Copy `config/config.local.example.php` to `config/config.local.php` and fill in the MySQL credentials and the public base URL.
+5. Keep `config/config.local.php` private; it is excluded by `.gitignore` and blocked by Apache rules.
+
+Full instructions: [deployment/infinityfree/README.md](deployment/infinityfree/README.md).
+
+### **Option C: Existing Apache/PHP installation**
+
+1. Create the database and import either schema:
+   - `database/docker/schema.sql` when the server supports views/procedures/triggers
+   - `database/infinityfree/schema.sql` for maximum compatibility
+2. Create `.env` from `.env.example` (or `config/config.local.php`), then set the database and eSewa values.
+3. Ensure `logs/` is writable by the web server.
+4. Point the Apache document root at the project root and enable `AllowOverride All` so `.htaccess` can protect internal directories.
+
+### **Default Admin Account**
+
+```
+Email:    admin@bus.com
+Password: Password@123
 ```
 
-6. **Start Development Server**
-```bash
-# For PHP built-in server
-php -S localhost:8000
-
-# Or configure with Apache
-# DocumentRoot should point to project root
-```
-
-7. **Access Application**
-- Open browser: `http://localhost:8000`
-- **Admin Login**: admin@bus.com / admin123
-- **User Login**: user@bus.com / user123
+Change this password immediately after the first login. It is a seed account from the schema, not a production credential.
 
 ---
 
@@ -302,13 +304,22 @@ Token:123456
 6. System updates payment status
 
 ### **Configuration**
-Update in `controllers/EsewaController.php`:
-```php
-private $merchantCode = "EPAYTEST";
-private $successUrl = "http://localhost/BusReservation/pages/payment/esewa-success.php";
-private $failureUrl = "http://localhost/BusReservation/pages/payment/esewa-failure.php";
-private $esewaUrl = "https://rc-epay.esewa.com.np/api/epay/main/v2/form";
+Set these values in `.env` (Docker/local) or `config/config.local.php` (shared hosting):
+
+```env
+ESEWA_PRODUCT_CODE=EPAYTEST
+ESEWA_SECRET_KEY=your-esewa-secret-key
+ESEWA_PAYMENT_URL=https://rc-epay.esewa.com.np/api/epay/main/v2/form
 ```
+
+The application now:
+- calculates the amount on the server from the bus price and selected seat count;
+- ignores any client-supplied amount or transaction UUID;
+- generates the transaction UUID on the server;
+- verifies the HMAC-SHA256 callback signature and the amount before creating a reservation;
+- fails closed when `ESEWA_SECRET_KEY` is missing.
+
+Use the eSewa test credentials only in the eSewa test environment. Never commit a live merchant secret.
 
 ---
 
@@ -351,7 +362,7 @@ private $esewaUrl = "https://rc-epay.esewa.com.np/api/epay/main/v2/form";
 - [ ] Microservices architecture
 - [ ] Machine learning for demand prediction
 - [ ] API documentation with Swagger
-- [ ] Docker containerization
+- [x] Docker containerization
 
 ### **Technical Improvements**
 - [ ] Implement proper ORM (Doctrine)
@@ -367,31 +378,28 @@ private $esewaUrl = "https://rc-epay.esewa.com.np/api/epay/main/v2/form";
 ### **Common Issues**
 
 1. **Database Connection Failed**
-   - Check MySQL service is running
-   - Verify credentials in `config/database.php`
-   - Ensure database exists
+   - Check MySQL is running
+   - Verify credentials in `.env` or `config/config.local.php`
+   - Ensure the database exists and the app user has privileges
+   - Check `logs/php_errors.log`
 
 2. **Session Issues**
-   - Check `session_start()` in included files
-   - Verify file permissions for session storage
+   - Verify the web server can write PHP session storage
+   - Check that cookies are not blocked; HTTPS enables secure cookies automatically
 
-3. **Esewa Payment Failing**
-   - Verify test credentials
-   - Check callback URLs are accessible
-   - Ensure PID is unique for each transaction
+3. **eSewa Payment Failing**
+   - Verify `ESEWA_PRODUCT_CODE`, `ESEWA_SECRET_KEY`, and `ESEWA_PAYMENT_URL`
+   - Ensure `APP_BASE_URL` exactly matches the public site URL, including any subdirectory
+   - Check that the success/failure callback URLs are publicly reachable
+   - Do not reuse a transaction UUID
 
 4. **Seat Availability Not Updating**
-   - Check reservation status updates
-   - Verify database triggers (if any)
-   - Clear browser cache
+   - Seat counts are recalculated from confirmed reservations after booking/cancellation
+   - If named locks are disabled by the host, booking falls back to transactions plus the unique `seat_lock_key`
+   - Clear the browser cache after schema upgrades
 
 ### **Debug Mode**
-Enable debug mode in `config/constants.php`:
-```php
-define('DEBUG_MODE', true);
-error_reporting(E_ALL);
-ini_set('display_errors', 1);
-```
+Set `APP_DEBUG=1` and `APP_ENV=development` in `.env` or `config/config.local.php`. Errors are written to `logs/php_errors.log`; never leave debug mode enabled in production.
 
 ---
 

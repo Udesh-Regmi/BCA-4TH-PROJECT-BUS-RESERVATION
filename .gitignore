@@ -1,15 +1,41 @@
-.sql
-config/
-logs/
-*.env
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+config/config.local.php
+
+# Runtime logs (keep the directory and its deny rule)
+logs/*
+!logs/.gitkeep
+!logs/.htaccess
+
+# Legacy root SQL dump (tracked schemas live under database/)
+/.sql
+
+# OS / editor / dependencies
 .DS_Store
 node_modules/
 dist/
+vendor/
 .idea/
 .vscode/
-*.log   
+tmp/
+
+# Generated / large binary artefacts
+*.log
 *.tmp
 *.bak
 *.swp
-.env.example
+printable.pdf
+OBRS_BCA_Project_Defense.pptx
+UI/screenshots
+tests
+
+# Documentation: keep the README and deployment guides
 *.md
+!Readme.md
+!deployment/**/*.md
+
+# Local test/debug helpers should never be shipped
+/test*.php
+/debugnav.php
