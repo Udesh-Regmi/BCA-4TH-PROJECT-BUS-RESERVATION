@@ -39,3 +39,7 @@ tests
 # Local test/debug helpers should never be shipped
 /test*.php
 /debugnav.php
+*.htaccess
+*.ini
+/docker/**
+
